@@ -4,6 +4,12 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Security
+- **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.
+- **Admin login required.** Boop refuses to start without `BOOP_ADMIN_USER`/`BOOP_ADMIN_PASSWORD` (opt out with `BOOP_ALLOW_NO_AUTH=true`) and refuses the password that used to ship in `.env.example`.
+- **No third-party requests from the web UI.** Figtree is bundled instead of loaded from Google Fonts.
+- **MCP endpoint off by default.** Enable it under Settings → MCP. Installs that never touched the switch must turn it on.
+
 ## [1.3.0] — 2026-08-30
 
 ### Added

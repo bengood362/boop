@@ -2,10 +2,12 @@ services:
   boop:
     build:
       context: ./server
-    image: ghcr.io/chrisgreg/boop:latest
+    # Local tag, so compose never pulls the upstream image in place of this build.
+    image: boop:local
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # Loopback only: reach it through a proxy on this machine, e.g. `tailscale serve --bg --https=8443 8080`.
+      - "127.0.0.1:8080:8080"
     volumes:
       # The container runs as uid 1000. On Linux hosts run `mkdir -p data && chown 1000:1000 data` once.
       - "./data:/data"

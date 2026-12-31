@@ -1197,6 +1197,14 @@ func TestMCPEndpointAuth(t *testing.T) {
 	_, projKey := e.createProject("Uini")
 	_, devCred := e.pairDevice("phone")
 	e.do("POST", "/api/v1/events", projKey, map[string]string{"title": "hello"})
+	// Off until switched on in Settings, even for a valid credential.
+	if r := e.mcpCall(devCred, "list_projects", nil); r.status != 404 || r.body["error"] != "mcp_disabled" {
+		t.Errorf("default must be off: %d %s", r.status, r.raw)
+	}
+	if r := e.do("GET", "/api/v1/settings", "", nil); r.body["mcp_enabled"] != false {
+		t.Errorf("settings default: %s", r.raw)
+	}
+	e.do("PATCH", "/api/v1/settings", "", map[string]any{"mcp_enabled": true})
 	// Lock the server down: admin login required, MCP token configured.
 	e.server.Config.MCPToken = "boop_mcp_test_token_1234"
 	e.server.Admin = auth.NewAdmin("admin", "correct horse battery")
@@ -1251,7 +1259,7 @@ func TestMCPEndpointAuth(t *testing.T) {
 	// The Settings switch turns the endpoint off entirely (even with a valid credential).
 	r = e.do("GET", "/api/v1/settings", "", nil)
 	if r.body["mcp_enabled"] != true || r.body["mcp_token_set"] != false {
-		t.Errorf("settings default: %s", r.raw)
+		t.Errorf("settings after enabling: %s", r.raw)
 	}
 	if r := e.do("PATCH", "/api/v1/settings", "", map[string]any{"mcp_enabled": false}); r.status != 200 || r.body["mcp_enabled"] != false {
 		t.Fatalf("disable: %d %s", r.status, r.raw)

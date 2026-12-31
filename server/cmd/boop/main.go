@@ -99,7 +99,7 @@ func run() error {
 	go retentionLoop(ctx, log, st, evStore, srv.Pairing, cfg.RetentionDays)
 
 	httpServer := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
+		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -108,7 +108,7 @@ func run() error {
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.ListenAndServe() }()
-	log.Info("server.started", "port", cfg.Port, "database", cfg.DatabasePath, "version", api.Version)
+	log.Info("server.started", "host", cfg.Host, "port", cfg.Port, "database", cfg.DatabasePath, "version", api.Version)
 
 	select {
 	case err := <-errCh:
