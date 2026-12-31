@@ -491,10 +491,10 @@ type settingsInput struct {
 	MCPEnabled     *bool     `json:"mcp_enabled"`
 }
 
-// mcpEnabled reads the MCP switch; it defaults to on.
+// mcpEnabled reads the MCP switch; it is off until enabled in Settings.
 func (s *Server) mcpEnabled(ctx context.Context) (bool, error) {
-	v, err := s.Settings.Get(ctx, settings.KeyMCPEnabled, "true")
-	return v != "false" && v != "0", err
+	v, err := s.Settings.Get(ctx, settings.KeyMCPEnabled, "false")
+	return v == "true" || v == "1", err
 }
 
 func (s *Server) readSettings(ctx context.Context) (settingsResponse, error) {

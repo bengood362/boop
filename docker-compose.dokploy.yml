@@ -16,7 +16,8 @@ services:
   boop:
     build:
       context: ./server
-    image: ghcr.io/chrisgreg/boop:latest
+    # Local tag, so compose never pulls the upstream image in place of this build.
+    image: boop:local
     restart: unless-stopped
     expose:
       - "8080"

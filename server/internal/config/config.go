@@ -4,12 +4,16 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // Config is the full server configuration.
 type Config struct {
+	// Host is the interface to listen on. It defaults to loopback so nothing
+	// but a local proxy (tailscale serve, Caddy, ...) can reach the server.
+	Host          string
 	Port          int
 	BaseURL       string
 	DatabasePath  string
@@ -22,6 +26,8 @@ type Config struct {
 	// Optional admin login for the web UI and admin API. Both must be set to enable it.
 	AdminUser     string
 	AdminPassword string
+	// AllowNoAuth is the explicit opt-out from the admin login.
+	AllowNoAuth bool
 
 	// MCPToken, when set, is a bearer token that grants read-only access to the
 	// MCP endpoint (/mcp). Device credentials and admin logins work there too.
@@ -63,9 +69,13 @@ func (a APNS) Missing() []string {
 	return m
 }
 
+// placeholderPasswords have been published in .env.example, so they protect nothing.
+var placeholderPasswords = []string{"change-me-please"}
+
 // Load reads configuration from the environment, applying defaults.
 func Load() (Config, error) {
 	c := Config{
+		Host:          strings.TrimSpace(env("BOOP_HOST", "127.0.0.1")),
 		Port:          8080,
 		BaseURL:       env("BOOP_BASE_URL", ""),
 		DatabasePath:  env("BOOP_DATABASE_PATH", "/data/boop.db"),
@@ -83,6 +93,9 @@ func Load() (Config, error) {
 			Environment:    env("APNS_ENVIRONMENT", "production"),
 		},
 	}
+	if c.Host == "" { // an empty host would mean every interface
+		c.Host = "127.0.0.1"
+	}
 	if v := os.Getenv("BOOP_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil || p <= 0 || p > 65535 {
@@ -98,9 +111,22 @@ func Load() (Config, error) {
 		c.RetentionDays = d
 		c.RetentionDaysSet = true
 	}
+	if v := os.Getenv("BOOP_ALLOW_NO_AUTH"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, fmt.Errorf("BOOP_ALLOW_NO_AUTH must be true or false, got %q", v)
+		}
+		c.AllowNoAuth = b
+	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	if (c.AdminUser == "") != (c.AdminPassword == "") {
 		return c, fmt.Errorf("BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD must be set together")
+	}
+	if c.AdminPassword == "" && !c.AllowNoAuth {
+		return c, fmt.Errorf("set BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD, or BOOP_ALLOW_NO_AUTH=true to run without a login")
+	}
+	if slices.Contains(placeholderPasswords, c.AdminPassword) {
+		return c, fmt.Errorf("BOOP_ADMIN_PASSWORD is still the example value; generate your own, e.g. openssl rand -base64 24")
 	}
 	if c.AdminPassword != "" && len(c.AdminPassword) < 8 {
 		return c, fmt.Errorf("BOOP_ADMIN_PASSWORD must be at least 8 characters")

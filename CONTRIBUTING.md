@@ -12,7 +12,7 @@ Boop is intentionally small: one Go binary, one SQLite file, direct APNs. Anythi
 
 ```bash
 # terminal 1
-cd server && go run ./cmd/boop
+cd server && BOOP_ALLOW_NO_AUTH=true go run ./cmd/boop
 # terminal 2
 cd server/web && npm install && npm run dev   # http://localhost:5173, proxies /api to :8080
 ```

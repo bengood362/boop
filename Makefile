@@ -38,12 +38,13 @@ down:
 container-up:
 	container system start
 	mkdir -p data
-	container build -t ghcr.io/chrisgreg/boop:latest server
+	container build -t boop:local server
 	container run -d --name boop \
-		-p 8080:8080 \
+		-p 127.0.0.1:8080:8080 \
 		-v "$(PWD)/data:/data" \
+		--env-file .env \
 		-e BOOP_DATABASE_PATH=/data/boop.db \
-		ghcr.io/chrisgreg/boop:latest
+		boop:local
 
 container-down:
 	-container stop boop
