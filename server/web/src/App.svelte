@@ -73,7 +73,7 @@
         <StatusDot tone="bad">Server unreachable</StatusDot>
       {:else if needsLogin}
         <span></span>
-      {:else if apnsConfigured === false}
+      {:else if apnsConfigured === false && webPushSubscriptions === 0}
         <a href="/settings" onclick={link} class="plain"><StatusDot tone="warn">APNs not configured</StatusDot></a>
       {:else if apnsConfigured}
         <StatusDot tone="ok">Push ready</StatusDot>

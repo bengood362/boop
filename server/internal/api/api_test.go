@@ -676,6 +676,19 @@ func TestWebPushSubscriptionFanOutAndExpiry(t *testing.T) {
 		t.Fatalf("subscription secrets leaked: %s", r.raw)
 	}
 
+	id := r.body["id"].(string)
+	r = e.do("GET", "/api/v1/web-push/subscriptions", "", nil)
+	if r.status != 200 || len(r.body["subscriptions"].([]any)) != 1 || strings.Contains(string(r.raw), endpoint) {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	if r := e.do("DELETE", "/api/v1/web-push/subscriptions/"+id, "", nil); r.status != 204 {
+		t.Fatalf("remove: %d %s", r.status, r.raw)
+	}
+	if r := e.do("POST", "/api/v1/test", "", nil); len(r.body["deliveries"].([]any)) != 0 || len(e.webSender.sent) != 0 {
+		t.Fatalf("a removed browser still received a push: %s", r.raw)
+	}
+	e.do("POST", "/api/v1/web-push/subscriptions", "", input)
+
 	r = e.do("POST", "/api/v1/test", "", nil)
 	if r.status != 201 {
 		t.Fatalf("test delivery: %d %s", r.status, r.raw)
@@ -819,6 +832,11 @@ func TestAdminAuth(t *testing.T) {
 	}
 	if r := e.do("GET", "/api/v1/web-push/config", "", nil); r.status != 401 {
 		t.Errorf("web push config without login: %d", r.status)
+	}
+	for _, c := range [][2]string{{"GET", ""}, {"POST", ""}, {"DELETE", ""}, {"DELETE", "/wps_x"}} {
+		if r := e.do(c[0], "/api/v1/web-push/subscriptions"+c[1], "", nil); r.status != 401 {
+			t.Errorf("%s web push subscriptions%s without login: %d", c[0], c[1], r.status)
+		}
 	}
 	if r := e.do("GET", "/health", "", nil); r.status != 200 {
 		t.Errorf("health must stay open: %d", r.status)

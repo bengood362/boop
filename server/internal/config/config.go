@@ -33,6 +33,10 @@ type Config struct {
 	// MCP endpoint (/mcp). Device credentials and admin logins work there too.
 	MCPToken string
 
+	// WebPushContact is the https URL or email address given to push services as
+	// the sender contact. Blank uses a neutral placeholder.
+	WebPushContact string
+
 	APNS APNS
 }
 
@@ -75,15 +79,16 @@ var placeholderPasswords = []string{"change-me-please"}
 // Load reads configuration from the environment, applying defaults.
 func Load() (Config, error) {
 	c := Config{
-		Host:          strings.TrimSpace(env("BOOP_HOST", "127.0.0.1")),
-		Port:          8080,
-		BaseURL:       env("BOOP_BASE_URL", ""),
-		DatabasePath:  env("BOOP_DATABASE_PATH", "/data/boop.db"),
-		RetentionDays: 90,
-		LogLevel:      env("BOOP_LOG_LEVEL", "info"),
-		AdminUser:     env("BOOP_ADMIN_USER", ""),
-		AdminPassword: env("BOOP_ADMIN_PASSWORD", ""),
-		MCPToken:      strings.TrimSpace(env("BOOP_MCP_TOKEN", "")),
+		Host:           strings.TrimSpace(env("BOOP_HOST", "127.0.0.1")),
+		Port:           8080,
+		BaseURL:        env("BOOP_BASE_URL", ""),
+		DatabasePath:   env("BOOP_DATABASE_PATH", "/data/boop.db"),
+		RetentionDays:  90,
+		LogLevel:       env("BOOP_LOG_LEVEL", "info"),
+		AdminUser:      env("BOOP_ADMIN_USER", ""),
+		AdminPassword:  env("BOOP_ADMIN_PASSWORD", ""),
+		MCPToken:       strings.TrimSpace(env("BOOP_MCP_TOKEN", "")),
+		WebPushContact: strings.TrimSpace(env("BOOP_WEB_PUSH_CONTACT", "")),
 		APNS: APNS{
 			TeamID:         env("APNS_TEAM_ID", ""),
 			KeyID:          env("APNS_KEY_ID", ""),

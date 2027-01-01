@@ -84,7 +84,9 @@ func (s *Server) Handler() http.Handler {
 
 	// Standards-based Web Push for the installed PWA.
 	mux.Handle("GET /api/v1/web-push/config", s.adminAuth(s.webPushConfig))
+	mux.Handle("GET /api/v1/web-push/subscriptions", s.adminAuth(s.listWebPush))
 	mux.Handle("POST /api/v1/web-push/subscriptions", s.adminAuth(s.registerWebPush))
+	mux.Handle("DELETE /api/v1/web-push/subscriptions/{id}", s.adminAuth(s.removeWebPush))
 	mux.Handle("DELETE /api/v1/web-push/subscriptions", s.adminAuth(s.deleteWebPush))
 
 	// Pairing.
@@ -923,6 +925,34 @@ func (s *Server) registerWebPush(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Log.Info("web_push.subscribed", "subscription_id", sub.ID, "name", sub.Name)
 	writeJSON(w, http.StatusCreated, sub)
+}
+
+func (s *Server) listWebPush(w http.ResponseWriter, r *http.Request) {
+	subs := []webpush.Subscription{}
+	if s.WebPush != nil {
+		var err error
+		if subs, err = s.WebPush.List(r.Context()); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": subs})
+}
+
+// removeWebPush stops alerts to one browser from any other, such as when a
+// phone is lost.
+func (s *Server) removeWebPush(w http.ResponseWriter, r *http.Request) {
+	if s.WebPush == nil {
+		writeError(w, http.StatusServiceUnavailable, "web_push_unavailable", "Web Push is not available")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.WebPush.Delete(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Log.Info("web_push.removed", "subscription_id", id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) deleteWebPush(w http.ResponseWriter, r *http.Request) {
