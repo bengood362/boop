@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- No zoom: this stops iOS zooming into a focused text box, which touch-action in app.css cannot. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="color-scheme" content="light dark" />
     <!-- Browsers use the first theme-color that matches, so this one must stay above any other. -->
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15161D" />
