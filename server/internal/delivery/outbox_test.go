@@ -26,9 +26,14 @@ type phones struct {
 	mu   sync.Mutex
 	errs map[string]error // by phone name
 	got  []string         // "phone:title"
+	// during runs while the push service is answering.
+	during func()
 }
 
 func (f *phones) Send(_ context.Context, sub webpush.Subscription, n webpush.Notification) (string, error) {
+	if f.during != nil {
+		f.during()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.errs[sub.Name]; err != nil {
@@ -266,6 +271,25 @@ func TestDismissedAlertIsNotPushed(t *testing.T) {
 	r.want("a:P · kept")
 	if e, err := events.New(r.db).Get(ctx, waiting); err != nil || !e.Archived {
 		t.Errorf("after a restart: archived=%v err=%v", e.Archived, err)
+	}
+}
+
+func TestAlertDismissedDuringAnAttemptIsNotRetried(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "a")
+	r.phones.set("a", down)
+	id := r.store("x")
+	r.d.Enqueue(ctx, id)
+	r.phones.during = func() {
+		if _, err := events.New(r.db).Archive(ctx, id, events.Filter{}); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := r.d.attempt(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	if r.queued() != 0 {
+		t.Error("a dismissed alert must not go back in the queue")
 	}
 }
 

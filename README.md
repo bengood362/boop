@@ -112,7 +112,7 @@ curl http://localhost:8080/api/v1/events \
 
 Labels are 40 characters or fewer; URLs must be absolute (`https://…` or an app scheme). Tapping the notification body still opens the event in Boop.
 
-**Grouping.** Send the same `fingerprint` for the same problem and the inbox (web and phone) shows one row per fingerprint — `KeyError ×47 · First seen 09:31 · Last seen 10:42` — that opens the individual occurrences. Toggle it with "Group repeats". `GET /api/v1/events?grouped=true` is the API behind it. Grouping only affects display; every occurrence is stored and pushed (use a [silence](#silences) to stop pushes).
+**Grouping.** Send the same `fingerprint` for the same problem and the inbox (web and phone) shows one row per fingerprint — `KeyError ×47 · First seen 09:31 · Last seen 10:42` — that opens the individual occurrences. Toggle it with "Group repeats". `GET /api/v1/events?grouped=true` is the API behind it. Every occurrence is stored and pushed (use a [silence](#silences) to stop pushes). Dismissing a grouped row dismisses every occurrence counted in it.
 
 **Copy for an agent.** On the phone, the share button on an event offers *Copy*, *Copy as Markdown* and *Share*. The Markdown version lays the event out as sections — exception, environment, stack trace, context, breadcrumbs, data, links — ready to paste into Claude, ChatGPT or whatever you use. *Share* hands it straight to the assistant's app without the clipboard.
 
@@ -329,7 +329,7 @@ iOS Home Screen apps keep storage separate from Safari. If admin authentication 
 
 ## Delivery
 
-An accepted event (`201`) is on disk together with a note that it still has to be pushed. Restarting Boop resumes unsent alerts. If a push service or the network is down, Boop retries after 5 seconds, backing off to every 5 minutes, and gives up after 24 hours; the event stays in the inbox either way. **Send test notification** and unsilencing push once and report the result instead of retrying.
+An accepted event (`201`) is on disk together with a note that it still has to be pushed. Restarting Boop resumes unsent alerts. If a push service or the network is down, Boop retries after 5 seconds, backing off to every 5 minutes, and gives up after 24 hours; the event stays in the inbox either way. Dismissing an event stops its retries. **Send test notification** and unsilencing push once and report the result instead of retrying.
 
 ## Deploying with Dokploy (or any compose host)
 

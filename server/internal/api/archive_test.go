@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // titles lists the events a listing returns, newest first, as "title" or
@@ -120,6 +121,20 @@ func TestArchiveGroupedLeavesUngroupedEventsAlone(t *testing.T) {
 	b := e.post(key, map[string]string{"title": "B"})
 	e.move(b, "archive", "grouped=true&archived=false", true)
 	e.wantTitles("archived=false", "A")
+}
+
+func TestArchivedEventsFollowTheSameRetention(t *testing.T) {
+	e := newEnv(t)
+	_, key := e.createProject("Uini")
+	e.move(e.post(key, map[string]string{"title": "old"}), "archive", "", true)
+	if _, err := e.server.DB.Exec(`UPDATE events SET created_at = '2020-01-01T00:00:00.000000000Z'`); err != nil {
+		t.Fatal(err)
+	}
+	e.move(e.post(key, map[string]string{"title": "recent"}), "archive", "", true)
+	if n, err := e.server.Events.Prune(t.Context(), 30, time.Now()); err != nil || n != 1 {
+		t.Errorf("prune: %d %v", n, err)
+	}
+	e.wantTitles("archived=true", "recent")
 }
 
 func TestArchiveRejectsBadRequests(t *testing.T) {
