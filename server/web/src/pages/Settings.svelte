@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type Status, type Settings, type Project, type Delivery, type Silence, type SilenceField } from '../lib/api'
+  import { api, type Status, type Settings, type Project, type Silence, type SilenceField } from '../lib/api'
   import { relative, duration, retentionLabel, compact } from '../lib/format'
   import Card from '../lib/ui/Card.svelte'
   import Button from '../lib/ui/Button.svelte'
@@ -15,13 +15,18 @@
   import Skeleton from '../lib/ui/Skeleton.svelte'
   import WebPushControl from '../lib/ui/WebPushControl.svelte'
   import { link } from '../lib/router.svelte'
+  import { nativeState, plural, readyDevices, testOutcome, type Outcome } from '../lib/push'
+
+  let { onpushchange }: { onpushchange?: () => void } = $props()
 
   let status = $state<Status | null>(null)
+  const ready = $derived(status ? readyDevices(status) : 0)
+  const native = $derived(status ? nativeState(status) : 'off')
   let settings = $state<Settings | null>(null)
   let projects = $state<Project[]>([])
   let error = $state('')
   let testing = $state(false)
-  let testResult = $state<{ deliveries: Delivery[]; apns_configured: boolean; web_push_configured: boolean } | null>(null)
+  let outcome = $state<Outcome[]>([])
   let newKey = $state('')
   let testProject = $state('')
   let silences = $state<Silence[]>([])
@@ -75,6 +80,11 @@
     load()
   })
 
+  function pushChanged() {
+    load()
+    onpushchange?.()
+  }
+
   async function setMCP(v: boolean) {
     try {
       settings = await api.updateSettings({ mcp_enabled: v })
@@ -114,10 +124,11 @@
   async function sendTest() {
     testing = true
     error = ''
-    testResult = null
+    outcome = []
     try {
-      testResult = await api.test(testProject || undefined)
+      const r = await api.test(testProject || undefined)
       await load()
+      outcome = testOutcome(r, ready)
     } catch (e: any) {
       error = e.message
     } finally {
@@ -132,9 +143,8 @@
     { value: '90', label: '90 days' },
     { value: '0', label: 'Unlimited' },
   ]
+  const devices = $derived(status ? status.devices + status.web_push.subscriptions : 0)
   const lastPush = $derived(status?.last_push ?? null)
-  const apnsTestDeliveries = $derived(testResult?.deliveries.filter((delivery) => delivery.transport !== 'web_push') ?? [])
-  const webPushTestDeliveries = $derived(testResult?.deliveries.filter((delivery) => delivery.transport === 'web_push') ?? [])
   const origin = typeof location !== 'undefined' ? location.origin : ''
 </script>
 
@@ -155,7 +165,7 @@
     <div class="metrics" in:soft>
       <Card><Metric label="Events" value={compact(status.events)} /></Card>
       <Card><Metric label="Projects" value={String(status.projects)} /></Card>
-      <Card><Metric label="Devices" value={String(status.devices)} delta={status.pushable_devices < status.devices ? `${status.pushable_devices} with push` : undefined} tone="neutral" /></Card>
+      <Card><Metric label="Devices" value={String(devices)} delta={ready < devices ? `${ready} notified` : undefined} tone="neutral" /></Card>
       <Card><Metric label="Uptime" value={duration(status.uptime_seconds)} /></Card>
     </div>
 
@@ -164,19 +174,13 @@
         <div><span class="k">Server</span><StatusDot tone="ok">Healthy</StatusDot></div>
         <div><span class="k">Database</span>{#if status.database === 'ok'}<StatusDot tone="ok">Healthy</StatusDot>{:else}<StatusDot tone="bad">{status.database}</StatusDot>{/if}</div>
         <div>
-          <span class="k">APNs</span>
-          {#if status.apns.configured}
-            <StatusDot tone="ok">Configured · {status.apns.environment}</StatusDot>
-          {:else}
-            <StatusDot tone="warn">Not configured</StatusDot>
-          {/if}
-        </div>
-        <div>
-          <span class="k">Web Push</span>
-          {#if status.web_push.configured}
-            <StatusDot tone={status.web_push.subscriptions > 0 ? 'ok' : 'muted'}>{status.web_push.subscriptions} active subscription{status.web_push.subscriptions === 1 ? '' : 's'}</StatusDot>
-          {:else}
+          <span class="k">Notifications</span>
+          {#if !status.web_push.configured}
             <StatusDot tone="bad">Unavailable</StatusDot>
+          {:else if ready > 0}
+            <StatusDot tone="ok">On for {plural(ready, 'device')}</StatusDot>
+          {:else}
+            <StatusDot tone="warn">No device yet</StatusDot>
           {/if}
         </div>
         <div>
@@ -198,72 +202,32 @@
           {#if status.admin_auth}<StatusDot tone="ok">Enabled</StatusDot>{:else}<StatusDot tone="warn">Off · set BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD</StatusDot>{/if}
         </div>
       </div>
-      {#if !status.apns.configured && status.web_push.subscriptions === 0}
+      {#if ready === 0}
         <div style="margin-top: 16px">
-          <Notice tone="warn">
-            Pushes are stored but not sent. {status.apns.error ? status.apns.error + '.' : ''} Set the APNS_* environment variables and restart Boop.
-          </Notice>
+          <Notice tone="warn">No device has notifications on, so events are saved but not sent. Turn them on below, or <a href="/devices" onclick={link}>add a phone</a>.</Notice>
         </div>
       {:else if lastPush?.status === 'failed' && lastPush.error}
         <div style="margin-top: 16px"><Notice tone="bad">Last push failed: {lastPush.error}</Notice></div>
       {/if}
-      {#if status.web_push.subscriptions > 0}
-        <div style="margin-top: 16px"><Notice tone="good">Web Push is active for {status.web_push.subscriptions} browser subscription{status.web_push.subscriptions === 1 ? '' : 's'}.</Notice></div>
+      {#if native === 'problem'}
+        <div style="margin-top: 16px"><Notice tone="warn">The native iOS app cannot receive pushes: {status.apns.error}. See Native iOS app below.</Notice></div>
       {/if}
     </Card>
 
-    <Card title="Apple Push Notifications">
-      <div class="status">
-        <div><span class="k">Team id</span><span class="mono">{status.apns.team_id || '—'}</span></div>
-        <div><span class="k">Key id</span><span class="mono">{status.apns.key_id || '—'}</span></div>
-        <div><span class="k">Bundle id</span><span class="mono">{status.apns.bundle_id || '—'}</span></div>
-        <div><span class="k">Environment</span><span>{status.apns.environment}</span></div>
-      </div>
-      {#if !status.apns.configured}
-        <p class="secondary lead" style="margin-top: 16px">Add these to your container environment. The private key should be mounted as a file, not pasted into an environment variable.</p>
-        <CodeBlock code={`APNS_TEAM_ID=YOUR_TEAM_ID\nAPNS_KEY_ID=YOUR_KEY_ID\nAPNS_BUNDLE_ID=com.example.Boop\nAPNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8\nAPNS_ENVIRONMENT=production`} />
-      {/if}
-    </Card>
-
-    <Card title="Web Push">
-      <p class="secondary lead">Install Boop on your Home Screen and receive iPhone system notifications without an Apple Developer account. The VAPID identity is generated once and backed up with this SQLite database.</p>
-      <div style="margin-top: 16px"><WebPushControl onchange={load} /></div>
+    <Card title="Notifications">
+      <WebPushControl onchange={pushChanged} />
+      <p class="secondary lead" style="margin-top: 12px"><a href="/devices" onclick={link}>Add a phone or remove a device</a></p>
     </Card>
 
     <Card title="Test Boop">
-      <p class="secondary lead">Creates a test event and pushes it to every paired phone.</p>
+      <p class="secondary lead">Creates a test event and sends it to every device with notifications on.</p>
       <div class="row" style="margin-top: 12px; flex-wrap: wrap">
         <Select bind:value={testProject} options={[{ value: '', label: projects.length ? `Project: ${projects[projects.length - 1]?.name}` : 'No project yet' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} style="width: 220px" aria-label="Project" />
         <Button onclick={sendTest} disabled={testing || projects.length === 0}>{testing ? 'Sending' : 'Send test notification'}</Button>
       </div>
-      {#if testResult}
-        <div style="margin-top: 16px" transition:panel>
-          {#if apnsTestDeliveries.length === 0}
-            <Notice tone="info">Event created. No paired phones with push registered, so nothing was sent.</Notice>
-          {:else if !testResult.apns_configured}
-            <Notice tone="warn">Event created, but APNs is not configured so {apnsTestDeliveries.length} delivery{apnsTestDeliveries.length === 1 ? ' was' : 'ies were'} skipped.</Notice>
-          {:else if apnsTestDeliveries.every((d) => d.status === 'sent')}
-            <Notice tone="good">Sent to {apnsTestDeliveries.length} device{apnsTestDeliveries.length === 1 ? '' : 's'}.</Notice>
-          {:else}
-            <Notice tone="bad">
-              {#each apnsTestDeliveries.filter((d) => d.status !== 'sent') as d (d.id)}
-                <div>{d.device_name}: {d.error}</div>
-              {/each}
-            </Notice>
-          {/if}
-          {#if webPushTestDeliveries.length > 0}
-            <div style="margin-top: 8px">
-              {#if webPushTestDeliveries.every((delivery) => delivery.status === 'sent')}
-                <Notice tone="good">Web Push sent to {webPushTestDeliveries.length} browser subscription{webPushTestDeliveries.length === 1 ? '' : 's'}.</Notice>
-              {:else}
-                <Notice tone="bad">
-                  {#each webPushTestDeliveries.filter((delivery) => delivery.status !== 'sent') as delivery (delivery.id)}
-                    <div>{delivery.device_name}: {delivery.error}</div>
-                  {/each}
-                </Notice>
-              {/if}
-            </div>
-          {/if}
+      {#if outcome.length > 0}
+        <div class="outcome" transition:panel>
+          {#each outcome as o, i (i)}<Notice tone={o.tone}>{o.text}</Notice>{/each}
         </div>
       {/if}
     </Card>
@@ -340,6 +304,34 @@
       </form>
     </Card>
   {/if}
+
+  {#if status}
+    <Card title="Native iOS app (optional)">
+      <p class="secondary lead">Only for people who build the Boop iOS app themselves with a paid Apple Developer account. The Home Screen web app does not need any of this.</p>
+      {#if native !== 'off'}
+        <div class="status" style="margin-top: 16px">
+          <div><span class="k">Apple push (APNs)</span>{#if native === 'on'}<StatusDot tone="ok">Configured</StatusDot>{:else}<StatusDot tone="warn">Not working</StatusDot>{/if}</div>
+          <div><span class="k">Environment</span><span>{status.apns.environment}</span></div>
+          <div><span class="k">Team id</span><span class="mono">{status.apns.team_id || '—'}</span></div>
+          <div><span class="k">Key id</span><span class="mono">{status.apns.key_id || '—'}</span></div>
+          <div><span class="k">Bundle id</span><span class="mono">{status.apns.bundle_id || '—'}</span></div>
+        </div>
+      {/if}
+      {#if native !== 'on'}
+        <details open={native === 'problem'}>
+          <summary>Set up Apple push (APNs)</summary>
+          <ol class="howto">
+            <li>In the Apple Developer portal, create an App identifier for the Boop app and enable Push Notifications on it.</li>
+            <li>Under Keys, create an Apple Push Notifications service (APNs) key and download the .p8 file. It can only be downloaded once, so back it up.</li>
+            <li>Note the Key id shown next to the key and your Team id (top right of the portal).</li>
+            <li>Mount the .p8 into the container, set the environment below, then restart Boop.</li>
+            <li>Build the iOS app in Xcode with the same bundle identifier, then pair it under <a href="/devices" onclick={link}>Devices</a>.</li>
+          </ol>
+          <CodeBlock code={`APNS_TEAM_ID=YOUR_TEAM_ID\nAPNS_KEY_ID=YOUR_KEY_ID\nAPNS_BUNDLE_ID=com.example.Boop\nAPNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8\nAPNS_ENVIRONMENT=production`} />
+        </details>
+      {/if}
+    </Card>
+  {/if}
 </div>
 
 <style>
@@ -349,6 +341,10 @@
   .status span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .k { font: var(--up-type-caption); color: var(--up-text-muted); }
   .lead { font: var(--up-type-meta); line-height: 1.6; }
+  .outcome { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  details { margin-top: 12px; }
+  summary { font: var(--up-type-ui); color: var(--up-accent); cursor: pointer; }
+  .howto { font: var(--up-type-meta); color: var(--up-text-secondary); line-height: 1.7; padding-left: 20px; margin: 12px 0 16px; }
   .keys { display: flex; flex-wrap: wrap; gap: 8px; }
   .sils { display: flex; flex-direction: column; gap: 6px; }
   .sil { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--up-radius-control); transition: background 120ms ease-out; }

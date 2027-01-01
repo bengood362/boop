@@ -11,7 +11,7 @@
 
 A tiny, self-hosted notification inbox for developers. Something happened in one of your apps; Boop tells you on your phone.
 
-One Go binary, one SQLite file, one Docker container. Pushes go straight from your server to Apple's APNs. There is no hosted relay, account system, or telemetry.
+One Go binary, one SQLite file, one Docker container. Your iPhone gets alerts through a web app on its Home Screen (Web Push): no Apple Developer account, no App Store app. There is no hosted relay, account system, or telemetry.
 
 </p>
 
@@ -24,44 +24,62 @@ curl https://boop.example.com/api/v1/events \
 
 ## Architecture
 
-<p align="center">
-  <img src="docs/architecture.png" width="900" alt="How Boop works: apps POST events to the Go server, which stores them in SQLite and pushes to APNs; the iOS app fetches full detail from the server; the web UI manages projects and shows the pairing QR." />
-</p>
+```mermaid
+flowchart LR
+  apps["Your apps<br/>scripts, CI, clients"] -->|"POST event, project key"| boop
+  you["You<br/>browser"] -->|"HTTPS, login"| boop
+  subgraph server["Your server, one Docker container"]
+    boop["Boop<br/>API and web UI"] --- db[("SQLite")]
+  end
+  boop -->|"encrypted alert"| push["Web Push service<br/>Apple, Google, Mozilla"]
+  push -->|"notification"| phone["Boop web app<br/>iPhone Home Screen or browser"]
+  phone -->|"tap: open the event"| boop
+  boop -.->|"optional"| apns["Apple APNs"] -.-> native["Native iOS app<br/>you build it"]
+```
 
-Your apps POST events with a project API key. The Go server redacts and stores them in SQLite, then pushes straight to Apple's APNs using your `.p8` key. The push carries only the title, body and event id; the iOS app fetches the full event from your server with its own device credential. The embedded web UI manages projects and devices and shows the pairing QR the phone scans. An interactive version lives in [`docs/architecture/index.html`](docs/architecture/index.html) (open it locally; the source is `boop.architecture.json`).
+| Step | What happens |
+| --- | --- |
+| Send | An app POSTs an event with its project API key |
+| Store | Boop redacts sensitive keys, then saves the event in SQLite |
+| Push | Boop encrypts the alert for each device and hands it to that browser's push service |
+| Open | Tapping the notification opens the full event on your server |
+
+The [native iOS app](#native-ios-app-optional) is a separate, optional path.
 
 ## What is in the box
 
 | Part | Where |
 | --- | --- |
-| Go server (API, SQLite, APNs, embedded web UI) | `server/` |
-| Web UI (Svelte, built into the binary) | `server/web/` |
-| iOS app (SwiftUI, iOS 26, you build and sign it) + notification service extension | `ios/` — see [ios/README.md](ios/README.md) |
+| Go server (API, SQLite, Web Push, embedded web UI) | `server/` |
+| Web UI and Home Screen app (Svelte, built into the binary) | `server/web/` |
 | Client libraries | separate repos — see [Integrations](#integrations) |
+| Optional: native iOS app (SwiftUI, iOS 26, you build and sign it) | `ios/` — see [Native iOS app](#native-ios-app-optional) |
 | Native desktop client | planned |
 
 ## Quick start (Docker)
 
 ```bash
-git clone https://github.com/chrisgreg/boop && cd boop
-cp .env.example .env          # set BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD; BOOP_BASE_URL and APNS_* are optional
+git clone -b feat/web-push-first https://github.com/bengood362/boop && cd boop
+cp .env.example .env          # set BOOP_ADMIN_USER, BOOP_ADMIN_PASSWORD and BOOP_BASE_URL
 mkdir -p data && chown 1000:1000 data   # Linux hosts only; the container runs as uid 1000
 docker compose up -d --build
 open http://localhost:8080
 ```
 
-The port is published on `127.0.0.1` only. To reach it from your phone over Tailscale (tailnet only, HTTPS):
+The port is published on `127.0.0.1` only. Phones need an HTTPS address for notifications. With Tailscale (tailnet only):
 
 ```bash
 tailscale serve status                    # check what is already served; reusing a port replaces it
 tailscale serve --bg --https=8443 8080    # then set BOOP_BASE_URL=https://<machine>.<tailnet>.ts.net:8443
 ```
 
-The first visit opens a setup wizard: server check, APNs, pairing, first project, test notification. APNs credentials are optional; without them events are stored and shown in the UI but pushes are skipped, and the settings page says so.
+The first visit opens a setup wizard: server check, notifications on your phone, first project, test notification. See [Notifications on your iPhone](#notifications-on-your-iphone).
 
-Data lives in `./data/boop.db`. Back up by copying that file (use `sqlite3 data/boop.db ".backup backup.db"` for a consistent copy while running). Back up your `.p8` key separately.
+Data lives in `./data/boop.db`. Back up by copying that file (use `sqlite3 data/boop.db ".backup backup.db"` for a consistent copy while running). It includes the Web Push identity, so a restored copy keeps notifying the same devices.
 
 ## Quick start (binary)
+
+> Release 1.3.0 and older have no Web Push. Until the next release, build from source: `make build`.
 
 Every [release](https://github.com/chrisgreg/boop/releases) ships a static, dependency-free binary for Linux, macOS and Windows (amd64 and arm64) with the web UI embedded. Download the archive for your platform, verify it against `checksums.txt` if you like, and run:
 
@@ -100,7 +118,7 @@ curl http://localhost:8080/api/v1/events \
 
 Levels: `info`, `success`, `warning`, `error`, `critical`. Anything in `data` is kept as-is (recognised sections such as `exception`, `stacktrace`, `tags`, `context` and `breadcrumbs` get a nicer rendering) after sensitive keys are redacted.
 
-**Actions.** Up to three buttons that open a URL — on the notification itself (long-press or pull down) and in the event detail:
+**Actions.** Up to three buttons that open a URL, shown in the event detail:
 
 ```bash
 curl http://localhost:8080/api/v1/events \
@@ -110,11 +128,11 @@ curl http://localhost:8080/api/v1/events \
                    {"label": "Open order", "url": "myshop://orders/42"}]}'
 ```
 
-Labels are 40 characters or fewer; URLs must be absolute (`https://…` or an app scheme). Tapping the notification body still opens the event in Boop.
+Buttons on the notification itself need the native iOS app; the web app shows them in the event detail. Labels are 40 characters or fewer; URLs must be absolute (`https://…` or an app scheme). Tapping the notification body still opens the event in Boop.
 
 **Grouping.** Send the same `fingerprint` for the same problem and the inbox (web and phone) shows one row per fingerprint — `KeyError ×47 · First seen 09:31 · Last seen 10:42` — that opens the individual occurrences. Toggle it with "Group repeats". `GET /api/v1/events?grouped=true` is the API behind it. Grouping only affects display; every occurrence is stored and pushed (use a [silence](#silences) to stop pushes).
 
-**Copy for an agent.** On the phone, the share button on an event offers *Copy*, *Copy as Markdown* and *Share*. The Markdown version lays the event out as sections — exception, environment, stack trace, context, breadcrumbs, data, links — ready to paste into Claude, ChatGPT or whatever you use. *Share* hands it straight to the assistant's app without the clipboard.
+**Copy for an agent (native iOS app).** The share button on an event offers *Copy*, *Copy as Markdown* and *Share*. The Markdown version lays the event out as sections — exception, environment, stack trace, context, breadcrumbs, data, links — ready to paste into Claude, ChatGPT or whatever you use. *Share* hands it straight to the assistant's app without the clipboard.
 
 From a shell script:
 
@@ -240,13 +258,16 @@ All endpoints are under `/api/v1` (except the Sentry envelope endpoint). Errors 
 | GET/POST | `/api/v1/projects` | admin | List / create (returns `api_key` once) |
 | GET/PATCH/DELETE | `/api/v1/projects/:id` | admin | Manage |
 | POST | `/api/v1/projects/:id/rotate-key` | admin | New key, old one stops working |
-| POST | `/api/v1/pairing` | admin | One-time pairing token + QR payload (10 min, single use) |
+| POST | `/api/v1/pairing` | admin | Native app: one-time pairing token + QR payload (10 min, single use) |
 | DELETE | `/api/v1/pairing/:id` | admin | Revoke |
 | POST | `/api/v1/pairing/exchange` | none | `{token, name, platform}` → `{device, credential}` |
-| POST | `/api/v1/devices` | device | Register APNs token `{device_token, name, app_bundle_id}` |
+| POST | `/api/v1/devices` | device | Native app: register APNs token `{device_token, name, app_bundle_id}` |
 | PATCH/DELETE | `/api/v1/devices/:id` | device (self) or admin | Update / remove |
-| GET | `/api/v1/devices` | admin | List paired devices |
-| GET | `/api/v1/status` | admin | Health, APNs state, counts, last push |
+| GET | `/api/v1/devices` | admin | List paired native apps |
+| GET | `/api/v1/web-push/config` | admin | Public key a browser subscribes with |
+| GET/POST/DELETE | `/api/v1/web-push/subscriptions` | admin | List / add / remove (by endpoint) Web Push devices |
+| DELETE | `/api/v1/web-push/subscriptions/:id` | admin | Remove one Web Push device |
+| GET | `/api/v1/status` | admin | Health, Web Push and APNs state, counts, last push |
 | GET/PATCH | `/api/v1/settings` | admin | `retention_days`, `redact_keys`, `setup_completed`, `mcp_enabled` (read-only `mcp_token_set` says whether `BOOP_MCP_TOKEN` is configured) |
 | GET/POST | `/api/v1/silences` | admin | Rules that stop matching events from being pushed: `{field: fingerprint\|title\|source, value, project_id?, note?}` |
 | GET | `/api/v1/silences/:id` | admin | One rule |
@@ -281,7 +302,7 @@ Any client that supports Streamable HTTP with a custom header can connect the sa
 | --- | --- | --- |
 | `BOOP_HOST` | `127.0.0.1` | Interface to listen on. The Docker image sets `0.0.0.0` inside the container; the port mapping decides what the host exposes |
 | `BOOP_PORT` | `8080` | |
-| `BOOP_BASE_URL` | request origin | Public URL your phone can reach; used in the pairing QR |
+| `BOOP_BASE_URL` | request origin | Public HTTPS URL your phone can reach; shown in the setup steps and QR codes |
 | `BOOP_DATABASE_PATH` | `/data/boop.db` | WAL mode, migrations applied on start |
 | `BOOP_RETENTION_DAYS` | `90` | Days of history to keep; `0` = forever. When set it overrides the value saved in the web UI on every start; leave unset to manage it from Settings |
 | `BOOP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
@@ -290,38 +311,25 @@ Any client that supports Streamable HTTP with a custom header can connect the sa
 | `BOOP_ALLOW_NO_AUTH` | `false` | `true` lets Boop start with no login |
 | `BOOP_MCP_TOKEN` | | Bearer token for the read-only [MCP endpoint](#mcp-for-ai-agents); 16+ characters |
 | `BOOP_WEB_PUSH_CONTACT` | neutral placeholder | `https` URL or email address given to push services as the sender contact. The default keeps your hostname private |
-| `APNS_TEAM_ID` | | Apple Developer team id |
-| `APNS_KEY_ID` | | Id of the APNs auth key |
-| `APNS_BUNDLE_ID` | | Bundle id of your Boop iOS build |
-| `APNS_PRIVATE_KEY_PATH` | | Path to the mounted `.p8` (preferred) |
-| `APNS_PRIVATE_KEY` | | Alternative: the `.p8` contents, as PEM text or base64 (`base64 -i key.p8 \| tr -d '\n'`) |
-| `APNS_ENVIRONMENT` | `production` | `sandbox` for Xcode debug builds |
+| `APNS_*` | | Only for the optional native iOS app: see [its settings](#native-ios-app-optional) |
 
-## Apple setup
+## Notifications on your iPhone
 
-1. In the Apple Developer portal, create an App identifier for your Boop iOS build and enable Push Notifications.
-2. Under Keys, create an APNs authentication key. Download the `.p8` (only possible once). Note the Key id.
-3. Note your Team id (top right of the portal).
-4. Put the `.p8` at `./secrets/apns.p8`, uncomment the secrets volume in `docker-compose.yml`, set `APNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8`, and fill the other `APNS_*` values in `.env`.
-5. Restart: `docker compose up -d`. Settings should show APNs as configured.
-6. Build the iOS app (`open ios/Boop.xcodeproj`, set your team and the same bundle id — see [ios/README.md](ios/README.md)), install it on your phone, open Devices → Pair iPhone, and scan the QR.
-7. Settings → Send test notification.
-
-## Web Push on iPhone
-
-Needs no Apple Developer account. Boop must be able to reach `web.push.apple.com`; Apple never connects to Boop.
+Boop must be able to reach `web.push.apple.com`; Apple never connects to Boop.
 
 1. Serve Boop over HTTPS at an address your phone can open. A private one works, such as `tailscale serve --bg --https=8443 8080` with Tailscale on the phone.
 2. Open that address in Safari on iOS 16.4 or newer and sign in.
 3. Choose **Share → Add to Home Screen**.
-4. Open Boop from its Home Screen icon and select **Enable notifications** in Settings.
-5. Send a test notification. iOS presents it on the Lock Screen and in Notification Center according to the device's Focus settings.
+4. Open Boop from its Home Screen icon and tap **Enable notifications**.
+5. Settings → **Send test notification**. iOS presents it on the Lock Screen and in Notification Center according to the device's Focus settings.
+
+On Android or a computer, open the address in the browser and choose **Enable notifications**; no install needed.
 
 Boop generates its VAPID keypair once and stores it in SQLite. Restarts keep existing subscriptions valid; restoring the database restores the same push identity. An expired browser subscription is removed automatically after a push service returns HTTP 404 or 410.
 
 iOS Home Screen apps keep storage separate from Safari. If admin authentication is enabled, sign in again after opening the installed Home Screen app.
 
-**Lost phone:** Devices → Web Push devices → Remove stops alerts to it. Also change `BOOP_ADMIN_PASSWORD` and restart if the phone was signed in.
+**Lost phone:** Devices → Your devices → Remove stops alerts to it. Also change `BOOP_ADMIN_PASSWORD` and restart if the phone was signed in.
 
 **What the push service sees:** the alert text is encrypted for your phone and padded to a fixed size. Apple (or Google, for Chrome) can see the phone's push address, the time, an event id, your server's public IP address and `BOOP_WEB_PUSH_CONTACT`. Alerts wait up to 24 hours for a phone that is offline.
 
@@ -330,15 +338,57 @@ iOS Home Screen apps keep storage separate from Safari. If admin authentication 
 Use `docker-compose.dokploy.yml`, not `docker-compose.yml`. It swaps the `./data` bind mount for a named volume (the bind mount is created root-owned on the host, and the image runs as uid 1000, so SQLite cannot write `/data/boop.db`), joins the external `dokploy-network` so Traefik can route to it, and drops the published port so the server is reachable only through your HTTPS proxy.
 
 1. New **Compose** application → your repo, compose path `docker-compose.dokploy.yml`.
-2. **Environment** tab: `BOOP_BASE_URL`, `BOOP_ADMIN_USER`, `BOOP_ADMIN_PASSWORD`, `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_BUNDLE_ID`, `APNS_ENVIRONMENT`. Dokploy writes these to a `.env` beside the compose file, which is what `env_file` picks up.
-3. The `.p8` key, either:
-   - `APNS_PRIVATE_KEY` = `base64 -i AuthKey_XXXXXX.p8 | tr -d '\n'` (one line, easiest). **Leave `APNS_PRIVATE_KEY_PATH` unset** — if it has a value it overrides the inline key, and the resulting missing-file error is the usual reason APNs looks unconfigured after a deploy. Copying `.env.example` wholesale is how it ends up set.
-   - Or Dokploy **Mounts → File mount**: paste the `.p8` contents, mount path `/run/secrets/apns.p8`, and set `APNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8`.
-4. Add a domain with HTTPS in Dokploy pointing at port `8080`; deploy. Settings in the web UI should show **APNs · Configured**.
+2. **Environment** tab: `BOOP_BASE_URL`, `BOOP_ADMIN_USER`, `BOOP_ADMIN_PASSWORD`. Dokploy writes these to a `.env` beside the compose file, which is what `env_file` picks up.
+3. Add a domain with HTTPS in Dokploy pointing at port `8080`; deploy.
+4. Open the domain on your phone and follow [Notifications on your iPhone](#notifications-on-your-iphone).
 
 Editing the compose file in Dokploy's UI only works for **Raw** compose apps; when the source is Git, commit changes and redeploy.
 
-## Pairing
+## Native iOS app (optional)
+
+The Home Screen web app above needs none of this. The native app is for people with a paid Apple Developer account who want to build it themselves. Both can be used at the same time.
+
+| Native app adds | Needs |
+| --- | --- |
+| SwiftUI inbox, action buttons on the notification, copy and share for agents | Paid Apple Developer account, Xcode, your own build, an APNs key |
+
+<p align="center">
+  <img src="docs/architecture.png" width="900" alt="The native iOS app path only: the Go server pushes to APNs; the iOS app fetches full detail from the server; the web UI shows the pairing QR." />
+</p>
+
+This picture, and the interactive version in [`docs/architecture/index.html`](docs/architecture/index.html), show the native app path only.
+
+### Settings
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `APNS_TEAM_ID` | | Apple Developer team id |
+| `APNS_KEY_ID` | | Id of the APNs auth key |
+| `APNS_BUNDLE_ID` | | Bundle id of your Boop iOS build |
+| `APNS_PRIVATE_KEY_PATH` | | Path to the mounted `.p8` (preferred). Wins over `APNS_PRIVATE_KEY` |
+| `APNS_PRIVATE_KEY` | | Alternative: the `.p8` contents, as PEM text or base64 (`base64 -i key.p8 \| tr -d '\n'`) |
+| `APNS_ENVIRONMENT` | `production` | `sandbox` for Xcode debug builds |
+
+Back up the `.p8` key separately from the database.
+
+### Apple setup
+
+1. In the Apple Developer portal, create an App identifier for your Boop iOS build and enable Push Notifications.
+2. Under Keys, create an APNs authentication key. Download the `.p8` (only possible once). Note the Key id.
+3. Note your Team id (top right of the portal).
+4. Put the `.p8` at `./secrets/apns.p8`, uncomment the secrets volume in `docker-compose.yml`, set `APNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8`, and fill the other `APNS_*` values in `.env`.
+5. Restart: `docker compose up -d`. Settings → Native iOS app should show Apple push as configured.
+6. Build the iOS app (`open ios/Boop.xcodeproj`, set your team and the same bundle id — see [ios/README.md](ios/README.md)), install it on your phone, open Devices → Native iOS app → Pair app, and scan the QR.
+7. Settings → Send test notification.
+
+### APNs on Dokploy
+
+Add `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_BUNDLE_ID` and `APNS_ENVIRONMENT` in the **Environment** tab, then the key, either:
+
+- `APNS_PRIVATE_KEY` = `base64 -i AuthKey_XXXXXX.p8 | tr -d '\n'` (one line, easiest). Leave `APNS_PRIVATE_KEY_PATH` unset: a value there wins, and the file does not exist.
+- Or **Mounts → File mount**: paste the `.p8` contents, mount path `/run/secrets/apns.p8`, and set `APNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8`.
+
+### Pairing
 
 The web UI generates a one-time token (10 minutes, single use, revocable) and shows it as a QR code containing:
 
@@ -350,11 +400,11 @@ The app posts the token to `/api/v1/pairing/exchange`, stores the returned devic
 
 ## Silences
 
-Some events you want stored but not on your phone: a known flaky job, a noisy warning. On any event's page click **Silence events like this** and pick what to match — its fingerprint, its title, or its source — for that project or every project. Matching events still arrive in the inbox (marked *silenced*) and in the iOS app, but no push is sent. Filter the inbox to **Silenced only** to review them; a silenced event's page shows the rule that caught it with **Remove rule** and **Unsilence and push now**. Manage all rules under **Settings → Silences**. Fingerprint and source match exactly; title ignores case.
+Some events you want stored but not on your phone: a known flaky job, a noisy warning. On any event's page click **Silence events like this** and pick what to match — its fingerprint, its title, or its source — for that project or every project. Matching events still arrive in the inbox (marked *silenced*) but no push is sent. Filter the inbox to **Silenced only** to review them; a silenced event's page shows the rule that caught it with **Remove rule** and **Unsilence and push now**. Manage all rules under **Settings → Silences**. Fingerprint and source match exactly; title ignores case.
 
 ## Grouping and actions
 
-Events that share a `fingerprint` within a project are shown as one row (`KeyError ×47 · First seen 09:31 · Last seen 10:42`) in the web inbox and on the phone; open it for the individual occurrences, or untick **Group repeats** to see every row. Events can also carry up to three `actions` (`{label, url}`) that appear as buttons on the push notification and in the event detail — open the deploy, the Stripe payment, the error in your tracker. See [Send an event](#send-an-event).
+Events that share a `fingerprint` within a project are shown as one row (`KeyError ×47 · First seen 09:31 · Last seen 10:42`) in the inbox; open it for the individual occurrences, or untick **Group repeats** to see every row. Events can also carry up to three `actions` (`{label, url}`) that appear as buttons in the event detail, and on the notification in the native iOS app — open the deploy, the Stripe payment, the error in your tracker. See [Send an event](#send-an-event).
 
 ## Redaction
 

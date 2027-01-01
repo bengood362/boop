@@ -9,7 +9,8 @@
 #     would also expose the server on the host's public IP, past your HTTPS
 #     proxy and past the admin login.
 #
-# Set APNS_* in Dokploy's Environment tab, not here. Use APNS_PRIVATE_KEY with
+# Only for the optional native iOS app: set APNS_* in Dokploy's Environment tab,
+# not here. Use APNS_PRIVATE_KEY with
 # the base64 of your .p8 and leave APNS_PRIVATE_KEY_PATH unset -- when the path
 # is set it wins over the inline key, and the file does not exist here.
 services:
