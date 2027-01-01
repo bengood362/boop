@@ -2,11 +2,11 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "How Boop works",
+    "title": "How Boop works with the optional native iOS app",
     "quality_profile": "showcase",
     "views": [
       { "id": "ingest", "label": "Sending an event", "focus": ["apps", "api", "db"], "note": "Any app, script, or CI job POSTs a JSON event with its project API key." },
-      { "id": "push", "label": "Push to your phone", "focus": ["api", "apns", "ios"], "note": "The server signs an ES256 JWT and talks to APNs directly; the app then fetches the full event." },
+      { "id": "push", "label": "Push to the native app", "focus": ["api", "apns", "ios"], "note": "The server signs an ES256 JWT and talks to APNs directly; the app then fetches the full event." },
       { "id": "admin", "label": "Managing it", "focus": ["admin", "web", "ios"], "note": "The embedded web UI manages projects and devices and shows the pairing QR the phone scans." }
     ]
   },

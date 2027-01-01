@@ -141,7 +141,7 @@
     <div class="stack rise">
     {#if event.silenced}
       <Card title="Silenced">
-        <p class="secondary lead">This event matched a silence rule and was not pushed to any phone.</p>
+        <p class="secondary lead">This event matched a silence rule and was not sent to any device.</p>
         {#if rule}
           <div class="rule">
             <span class="pill">{rule.field}</span>
@@ -283,7 +283,7 @@
 
     <Card title="Push delivery">
       {#if deliveries.length === 0}
-        <div class="muted">No delivery attempts recorded. Enable Web Push or pair a native app to receive notifications.</div>
+        <div class="muted">No delivery attempts recorded. Turn on notifications under <a href="/devices" onclick={link}>Devices</a> to receive them.</div>
       {:else}
         <div class="dls">
           {#each deliveries as d (d.id)}

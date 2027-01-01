@@ -4,7 +4,7 @@ This file is a prompt. Point your LLM at it ("build me a Boop client for <langua
 
 ## What Boop is
 
-Boop is a self-hosted notification inbox. Applications POST small JSON **events** to a Boop server over HTTPS; the server stores them and pushes a notification to the owner's iPhone. A client library's only job is to send events reliably and get out of the way. Boop is not an error tracker, a logger, or a queue.
+Boop is a self-hosted notification inbox. Applications POST small JSON **events** to a Boop server over HTTPS; the server stores them and pushes a notification to the owner's devices. A client library's only job is to send events reliably and get out of the way. Boop is not an error tracker, a logger, or a queue.
 
 There is exactly one endpoint a client needs: `POST /api/v1/events`.
 
@@ -136,7 +136,7 @@ config :boop,
 
 ## Other endpoints (not needed for a sender)
 
-Project keys can only call `POST /api/v1/events`. Reading events, managing projects and devices, and pairing phones are done in the web UI or by the iOS app with their own credentials. Do not build those into a sending client.
+Project keys can only call `POST /api/v1/events`. Reading events, managing projects and devices, and setting up phones are done in the web UI or by the optional native iOS app, with their own credentials. Do not build those into a sending client.
 
 `GET /health` (no auth) returns `{"status":"ok"}` and is fine to use for a "is Boop reachable" check.
 

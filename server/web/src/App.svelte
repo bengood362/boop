@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, setLoginHandler } from './lib/api'
+  import { api, setLoginHandler, type Status } from './lib/api'
+  import { nativeState, plural, readyDevices } from './lib/push'
   import { router, link } from './lib/router.svelte'
   import Tabs from './lib/ui/Tabs.svelte'
   import StatusDot from './lib/ui/StatusDot.svelte'
@@ -15,8 +16,8 @@
   import { pageIn } from './lib/motion'
 
   let setupCompleted = $state<boolean | null>(null)
-  let apnsConfigured = $state<boolean | null>(null)
-  let webPushSubscriptions = $state(0)
+  let status = $state<Status | null>(null)
+  const ready = $derived(status ? readyDevices(status) : 0)
   let unreachable = $state(false)
   let authRequired = $state(false)
   let needsLogin = $state(false)
@@ -34,8 +35,7 @@
       needsLogin = false
       const s = await api.status()
       setupCompleted = s.setup_completed
-      apnsConfigured = s.apns.configured
-      webPushSubscriptions = s.web_push.subscriptions
+      status = s
       unreachable = false
       if (!s.setup_completed && router.route.name !== 'setup') router.navigate('/setup', true)
     } catch {
@@ -72,15 +72,14 @@
     <div class="right">
       {#if unreachable}
         <StatusDot tone="bad">Server unreachable</StatusDot>
-      {:else if needsLogin}
-        <span></span>
-      {:else if apnsConfigured === false && webPushSubscriptions === 0}
-        <a href="/settings" onclick={link} class="plain"><StatusDot tone="warn">APNs not configured</StatusDot></a>
-      {:else if apnsConfigured}
-        <StatusDot tone="ok">Push ready</StatusDot>
-      {/if}
-      {#if !unreachable && !needsLogin && webPushSubscriptions > 0}
-        <a href="/settings" onclick={link} class="plain"><StatusDot tone="ok">Web Push ready</StatusDot></a>
+      {:else if status && !needsLogin && route.name !== 'setup'}
+        {#if nativeState(status) === 'problem'}
+          <a href="/settings" onclick={link} class="plain"><StatusDot tone="warn">Native app push is off</StatusDot></a>
+        {:else if ready === 0}
+          <a href="/devices" onclick={link} class="plain"><StatusDot tone="warn">No device has notifications on</StatusDot></a>
+        {:else}
+          <a href="/devices" onclick={link} class="plain"><StatusDot tone="ok">Notifying {plural(ready, 'device')}</StatusDot></a>
+        {/if}
       {/if}
       {#if authRequired && !needsLogin}
         <button type="button" class="signout" onclick={signOut}>Sign out</button>
@@ -88,15 +87,21 @@
     </div>
   </header>
 
-  <!-- Settings has its own full control. -->
-  {#if setupCompleted !== null && !needsLogin && route.name !== 'settings'}
+  <!-- These pages have their own control. -->
+  {#if setupCompleted !== null && !needsLogin && !['settings', 'devices', 'setup'].includes(route.name)}
     <WebPushControl prompt onchange={boot} />
   {/if}
 
   {#if needsLogin}
     <Login onsuccess={boot} />
   {:else if route.name === 'setup'}
-    <Setup onfinished={() => (setupCompleted = true)} />
+    <Setup
+      onpushchange={boot}
+      onfinished={() => {
+        setupCompleted = true
+        boot()
+      }}
+    />
   {:else}
     <div class="tabs"><Tabs items={tabs} active={activeTab} /></div>
     {#key router.path}
@@ -110,9 +115,9 @@
         {:else if route.name === 'projects'}
           <Projects />
         {:else if route.name === 'devices'}
-          <Devices />
+          <Devices onpushchange={boot} />
         {:else if route.name === 'settings'}
-          <Settings />
+          <Settings onpushchange={boot} />
         {:else}
           <p class="muted">Nothing here. <a href="/" onclick={link}>Back to the inbox</a>.</p>
         {/if}
@@ -124,7 +129,7 @@
 </div>
 
 <style>
-  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 22px 0; }
   .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--up-ink); }
   .brand:hover { color: var(--up-ink); }
   .mark { width: 22px; height: 22px; border-radius: var(--up-radius-pill); background: var(--up-accent); position: relative; }

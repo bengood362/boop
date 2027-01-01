@@ -40,7 +40,8 @@ type Config struct {
 	APNS APNS
 }
 
-// APNS holds Apple Push Notification service credentials.
+// APNS holds Apple Push Notification service credentials, used only by the
+// optional native iOS app.
 type APNS struct {
 	TeamID         string
 	KeyID          string
@@ -53,6 +54,12 @@ type APNS struct {
 // Configured reports whether every value required for APNs delivery is present.
 func (a APNS) Configured() bool {
 	return a.TeamID != "" && a.KeyID != "" && a.BundleID != "" && (a.PrivateKeyPath != "" || a.PrivateKey != "")
+}
+
+// Unset reports whether APNs was left alone entirely, which is normal: only the
+// optional native iOS app uses it.
+func (a APNS) Unset() bool {
+	return a.TeamID == "" && a.KeyID == "" && a.BundleID == "" && a.PrivateKeyPath == "" && a.PrivateKey == ""
 }
 
 // Missing lists the APNs settings that are still empty.

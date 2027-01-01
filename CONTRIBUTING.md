@@ -1,10 +1,10 @@
 # Contributing
 
-Boop is intentionally small: one Go binary, one SQLite file, direct APNs. Anything that needs another infrastructure service (a queue, a hosted relay, an external database) is unlikely to be accepted.
+Boop is intentionally small: one Go binary, one SQLite file, direct Web Push (and optional direct APNs). Anything that needs another infrastructure service (a queue, a hosted relay, an external database) is unlikely to be accepted.
 
 ## Layout
 
-- `server/` — Go server. `cmd/boop` is the entry point; `internal/` holds one package per concern (api, apns, auth, config, database, delivery, devices, events, pairing, projects, settings, web). `migrations/` holds SQL applied in filename order.
+- `server/` — Go server. `cmd/boop` is the entry point; `internal/` holds one package per concern (api, apns, auth, config, database, delivery, devices, events, pairing, projects, settings, web, webpush). `migrations/` holds SQL applied in filename order.
 - `server/web/` — Svelte + Vite frontend. `npm run build` writes into `server/internal/web/dist`, which `go:embed` picks up.
 - `ios/` — the SwiftUI app; `project.yml` generates `Boop.xcodeproj` with XcodeGen. Web colours and type live as CSS variables in `server/web/src/app.css`; the iOS equivalents are in `ios/Boop/Design/DS.swift`.
 

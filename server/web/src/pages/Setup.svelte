@@ -11,30 +11,44 @@
   import { fly } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { dur, panel } from '../lib/motion'
+  import AddPhone from '../lib/ui/AddPhone.svelte'
+  import WebPushControl from '../lib/ui/WebPushControl.svelte'
+  import { nativeState, plural, readyDevices, testOutcome, type Outcome } from '../lib/push'
+  import { webPushEnvironment } from '../lib/web-push'
 
-  let { onfinished }: { onfinished: () => void } = $props()
+  let { onfinished, onpushchange }: { onfinished: () => void; onpushchange?: () => void } = $props()
 
-  const STEPS = ['Server', 'Apple Push Notifications', 'iPhone', 'First project', 'Test Boop']
+  const STEPS = ['Server', 'Notifications', 'First project', 'Test Boop']
+  const { ios } = webPushEnvironment()
   let step = $state(0)
   let status = $state<Status | null>(null)
   let error = $state('')
   let projectName = $state('')
   let created = $state<ProjectCreated | null>(null)
   let testing = $state(false)
-  let testMsg = $state('')
-  let paired = $state(false)
+  let outcome = $state<Outcome[]>([])
+  const ready = $derived(status ? readyDevices(status) : 0)
+  const native = $derived(status ? nativeState(status) : 'off')
 
   async function refresh() {
     try {
       status = await api.status()
-      paired = (status?.pushable_devices ?? 0) > 0 || (status?.devices ?? 0) > 0
     } catch (e: any) {
       error = e.message
     }
   }
   $effect(() => {
     refresh()
+    // The phone is set up on another screen; show it here as soon as it is ready.
+    if (step !== 1) return
+    const t = setInterval(refresh, 3000)
+    return () => clearInterval(t)
   })
+
+  function pushChanged() {
+    refresh()
+    onpushchange?.()
+  }
 
   async function createProject() {
     if (!projectName.trim()) return
@@ -48,15 +62,13 @@
 
   async function sendTest() {
     testing = true
-    testMsg = ''
+    outcome = []
     try {
       const r = await api.test()
-      if (r.deliveries.length === 0) testMsg = 'Event created, but nothing was sent: no device has notifications enabled yet.'
-      else if (r.deliveries.every((d) => d.status === 'sent')) testMsg = `Sent to ${r.deliveries.length} device${r.deliveries.length === 1 ? '' : 's'}. Check your phone.`
-      else if (!r.apns_configured && r.deliveries.every((d) => d.status === 'skipped')) testMsg = 'Event created, but APNs is not configured so the push was skipped.'
-      else testMsg = 'Push failed: ' + r.deliveries.map((d) => d.error).join('; ')
+      await refresh()
+      outcome = testOutcome(r, ready)
     } catch (e: any) {
-      testMsg = e.message
+      outcome = [{ tone: 'bad', text: e.message }]
     } finally {
       testing = false
     }
@@ -87,6 +99,9 @@
     {/each}
   </ol>
 
+  <!-- The Notifications step has the full control. -->
+  {#if step !== 1}<WebPushControl prompt onchange={pushChanged} />{/if}
+
   {#if error}<div transition:panel><Notice tone="bad">{error}</Notice></div>{/if}
 
   {#key step}
@@ -100,38 +115,36 @@
         <div><span class="k">Base URL</span><span class="mono">{status?.base_url ?? '—'}</span></div>
         <div><span class="k">Version</span><span>{status?.version ?? '—'}</span></div>
       </div>
-      <p class="lead secondary" style="margin-top: 16px">Your phone must be able to reach the base URL over HTTPS. If it shows a local address, set BOOP_BASE_URL to your public address and put Boop behind your reverse proxy.</p>
-      <p class="lead secondary">Back up by copying the database file. The APNs key should be backed up separately.</p>
+      <p class="lead secondary" style="margin-top: 16px">Your phone must be able to reach the base URL over HTTPS. If it shows a local address, put Boop behind an HTTPS proxy and set BOOP_BASE_URL to that address.</p>
+      <p class="lead secondary">Back up by copying the database file. It includes the identity your devices trust, so a restored copy keeps notifying them.{#if native !== 'off'} Back up your APNs key separately.{/if}</p>
     </Card>
   {:else if step === 1}
-    <Card title="Apple Push Notifications">
-      {#if status?.apns.configured}
-        <StatusDot tone="ok">Configured · {status.apns.bundle_id} · {status.apns.environment}</StatusDot>
+    <Card title={ios ? 'Notifications on this iPhone' : 'Get notifications on your phone'}>
+      {#if ios}
+        <WebPushControl onchange={pushChanged} />
       {:else}
-        <StatusDot tone="warn">Not configured{status?.apns.error ? ` · ${status.apns.error}` : ''}</StatusDot>
-        <p class="lead secondary" style="margin-top: 12px">Boop works without this, but pushes are skipped until it is set. You can come back later.</p>
+        <p class="lead secondary" style="margin: 0 0 12px">Boop reaches your phone as a web app on its Home Screen. There is nothing to buy or build.</p>
+        <AddPhone address={status?.base_url ?? origin} />
       {/if}
-      <ol class="howto">
-        <li>Sign in to the Apple Developer portal and create an App identifier for the Boop app.</li>
-        <li>Enable the Push Notifications capability on it.</li>
-        <li>Under Keys, create an Apple Push Notifications service (APNs) key and download the .p8 file. It can only be downloaded once.</li>
-        <li>Note the Team id (top right of the portal) and the Key id shown next to the key.</li>
-        <li>Use the same bundle identifier in Xcode when you build the iOS app.</li>
-        <li>Mount the .p8 into the container and set the environment below, then restart Boop.</li>
-      </ol>
-      <CodeBlock code={`APNS_TEAM_ID=YOUR_TEAM_ID\nAPNS_KEY_ID=YOUR_KEY_ID\nAPNS_BUNDLE_ID=com.example.Boop\nAPNS_PRIVATE_KEY_PATH=/run/secrets/apns.p8`} />
-      <div class="actions"><Button variant="secondary" size="sm" onclick={refresh}>Re-check</Button></div>
+      <div style="margin-top: 16px">
+        {#if ready > 0}
+          <StatusDot tone="ok">{plural(ready, 'device has', 'devices have')} notifications on</StatusDot>
+        {:else}
+          <StatusDot tone="muted">No device has notifications on yet</StatusDot>
+        {/if}
+      </div>
     </Card>
+    {#if !ios}
+      <Card title="Also notify this browser">
+        <WebPushControl onchange={pushChanged} />
+      </Card>
+    {/if}
+    {#if native === 'off'}
+      <p class="caption muted">There is also an optional native iOS app that you build yourself with a paid Apple Developer account. Set it up later in Settings if you want it.</p>
+    {:else}
+      <Devices embedded onpaired={refresh} />
+    {/if}
   {:else if step === 2}
-    <Card title="iPhone">
-      <p class="lead secondary"><strong>Without an Apple Developer account:</strong> open this address in Safari on your iPhone, choose Share → Add to Home Screen, open Boop from the new icon, then tap Enable notifications. You can skip the rest of this step.</p>
-      <p class="lead secondary"><strong>With one:</strong> build the open-source Boop iOS app with your own Apple team and bundle identifier, install it on your phone, then pair it here.</p>
-      {#if paired}
-        <div style="margin-top: 12px"><StatusDot tone="ok">{status?.devices} device{status?.devices === 1 ? '' : 's'} paired</StatusDot></div>
-      {/if}
-    </Card>
-    <Devices embedded onpaired={refresh} />
-  {:else if step === 3}
     <Card title="First project">
       {#if created}
         <p class="lead secondary">Copy this API key now. It is shown once.</p>
@@ -157,12 +170,16 @@
     </Card>
   {:else}
     <Card title="Test Boop">
-      <p class="lead secondary">Create a test event and push it to every paired phone.</p>
+      <p class="lead secondary">Creates a test event and sends it to every device with notifications on.</p>
       <div class="row" style="margin-top: 12px">
         <Button onclick={sendTest} disabled={testing || (status?.projects ?? 0) === 0}>{testing ? 'Sending' : 'Send test notification'}</Button>
         {#if (status?.projects ?? 0) === 0}<span class="muted">Create a project first.</span>{/if}
       </div>
-      {#if testMsg}<div style="margin-top: 16px" transition:panel><Notice tone="info">{testMsg}</Notice></div>{/if}
+      {#if outcome.length > 0}
+        <div class="outcome" transition:panel>
+          {#each outcome as o, i (i)}<Notice tone={o.tone}>{o.text}</Notice>{/each}
+        </div>
+      {/if}
     </Card>
   {/if}
   </div>
@@ -198,8 +215,8 @@
   .facts span:last-child { overflow: hidden; text-overflow: ellipsis; }
   .k { font: var(--up-type-caption); color: var(--up-text-muted); }
   .lead { font: var(--up-type-meta); line-height: 1.6; margin-top: 8px; }
-  .howto { font: var(--up-type-meta); color: var(--up-text-secondary); line-height: 1.7; padding-left: 20px; margin: 12px 0 16px; }
-  .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .setup > :global(.prompt) { margin-bottom: 0; } /* the gap spaces it here */
+  .outcome { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
   .nav { display: flex; gap: var(--up-space-3); align-items: center; }
   .spacer { flex: 1; }
 </style>

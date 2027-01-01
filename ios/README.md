@@ -1,4 +1,6 @@
-# Boop for iOS
+# Boop for iOS (optional)
+
+Most people do not need this: the [Home Screen web app](../README.md#notifications-on-your-iphone) gets notifications without an Apple Developer account.
 
 The native client for a self-hosted [Boop](../README.md) server. You build and sign it yourself with your own Apple Developer account; nothing is distributed through Boop infrastructure.
 
@@ -24,7 +26,7 @@ The project file is generated from `project.yml` with [XcodeGen](https://github.
 
 ## Pair it
 
-1. In the Boop web UI open **Devices** → **Pair iPhone**.
+1. In the Boop web UI open **Devices** → **Native iOS app** → **Pair app**.
 2. In the app tap **Pair server** and scan the code. There is also **Enter details manually** for the simulator or when the camera is unavailable; the values are under **Show payload** in the web UI.
 3. Allow notifications when asked. The app registers with APNs and sends the token to your server; the device then shows as "Registered" in the web UI.
 4. **Settings → Send test notification** in the web UI should now reach your phone.

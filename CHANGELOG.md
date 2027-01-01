@@ -7,6 +7,15 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 ### Added
 - **Web Push.** Install the web UI on an iPhone Home Screen (iOS 16.4+) or use a desktop browser to get notifications without an Apple Developer account. Alert text is end-to-end encrypted to the browser. Devices lists subscribed browsers and can remove them. Based on [chrisgreg/boop#2](https://github.com/chrisgreg/boop/pull/2), with these changes: a neutral sender contact (`BOOP_WEB_PUSH_CONTACT`) in place of the server's hostname, high urgency for every alert, 24-hour retention for offline phones, one retry, and no push addresses in logs. Phones show an **Enable notifications** banner until they are set up, including during the setup wizard.
 
+### Changed
+- **Web Push first.** The setup wizard, Devices and Settings now lead with Home Screen and browser notifications; the wizard has four steps and shows a QR code for opening Boop on a phone. The native iOS app and APNs keep working and moved to an optional section at the end of Devices and Settings.
+- The header says when no device has notifications on, instead of "APNs not configured". It mentions the native app only when that is partly set up or has a paired phone it cannot reach.
+- Test notifications give one result covering every device. They no longer say nothing was sent when Web Push delivered.
+- Leaving `APNS_*` unset no longer logs a warning at startup. Setting only some of them still does.
+
+### Fixed
+- Settings counts Web Push devices under **Devices**.
+
 ### Security
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.
 - **Admin login required.** Boop refuses to start without `BOOP_ADMIN_USER`/`BOOP_ADMIN_PASSWORD` (opt out with `BOOP_ALLOW_NO_AUTH=true`) and refuses the password that used to ship in `.env.example`.

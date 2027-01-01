@@ -11,7 +11,7 @@ services:
     volumes:
       # The container runs as uid 1000. On Linux hosts run `mkdir -p data && chown 1000:1000 data` once.
       - "./data:/data"
-      # Mount your APNs .p8 key read-only. Comment this line out until you have one.
+      # Only for the optional native iOS app: mount your APNs .p8 key read-only.
       # - "./secrets/apns.p8:/run/secrets/apns.p8:ro"
     env_file:
       - path: .env
