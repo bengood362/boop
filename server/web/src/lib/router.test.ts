@@ -8,6 +8,7 @@ describe('parseRoute', () => {
     expect(parseRoute('/projects/')).toEqual({ name: 'projects', params: {} })
     expect(parseRoute('/settings')).toEqual({ name: 'settings', params: {} })
     expect(parseRoute('/setup')).toEqual({ name: 'setup', params: {} })
+    expect(parseRoute('/?silenced=true')).toEqual({ name: 'inbox', params: {} })
     expect(parseRoute('/nope').name).toBe('notfound')
   })
   it('round-trips group paths with awkward fingerprints', () => {

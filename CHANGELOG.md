@@ -11,6 +11,7 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 
 ### Fixed
 - **Alerts survive restarts and outages.** Events waiting to be pushed were held in memory and lost when Boop stopped, and a push that failed twice was dropped. They are now saved with the event, resumed on start, and retried for up to 24 hours (at most 5 minutes apart). Devices that already received an alert are skipped. An alert can repeat only if Boop is killed after a push service accepts it and before that is recorded; the repeat carries the same id, so it normally replaces the first.
+- **Silenced events links.** The links in Settings and on a silenced event's page open the list instead of "Nothing here", and include dismissed events.
 
 ### Security
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.

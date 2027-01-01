@@ -62,6 +62,7 @@
   async function move() {
     if (!event) return
     moving = true
+    error = ''
     try {
       event = await (event.archived ? api.unarchiveEvent : api.archiveEvent)(event.id)
     } catch (e: any) {

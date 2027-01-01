@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, LEVELS, type Event, type Project } from '../lib/api'
+  import { api, LEVELS, type Event, type EventQuery, type Project } from '../lib/api'
   import { link, groupPath } from '../lib/router.svelte'
   import { relative, dayGroup, seenRange } from '../lib/format'
   import { LEVEL_LABEL } from '../lib/levels'
@@ -21,9 +21,12 @@
   let error = $state('')
   let project = $state('')
   let level = $state('')
-  let silenced = $state(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('silenced') ?? '' : '')
-  let archived = $state('false')
+  const linked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('silenced') ?? '' : ''
+  let silenced = $state(linked)
+  // A link to the silenced events counts dismissed ones too.
+  let archived = $state(linked ? '' : 'false')
   let moving = $state('')
+  let shown: EventQuery = {} // filters of the rows on screen; the pickers may be ahead of them
   let moves = 0 // rows moved so far; tells load() that its answer is out of date
   let now = $state(new Date())
   // Collapse repeats of the same fingerprint into one row. Remembered per browser.
@@ -51,9 +54,12 @@
       if (reset) loading = true
       else loadingMore = true
       const started = moves
-      const page = await api.events({ project, level, silenced, archived, grouped, before: reset ? undefined : cursor, limit: 50 })
+      const row = { level, silenced, archived, grouped }
+      const page = await api.events({ project, ...row, before: reset ? undefined : cursor, limit: 50 })
       if (started !== moves) return await load(reset)
-      events = reset ? page.events : [...events, ...page.events]
+      // A refresh may have brought some of the next page already.
+      events = reset ? page.events : [...events, ...page.events.filter((x) => !events.some((e) => e.id === x.id))]
+      shown = row
       cursor = page.next_cursor
       now = new Date()
     } catch (e: any) {
@@ -67,9 +73,9 @@
   async function move(e: Event) {
     moving = e.id
     try {
-      await (e.archived ? api.unarchiveEvent : api.archiveEvent)(e.id, { level, silenced, archived, grouped })
+      const moved = await (e.archived ? api.unarchiveEvent : api.archiveEvent)(e.id, shown)
       moves++
-      events = events.filter((x) => x.id !== e.id)
+      events = events.map((x) => (x.id === e.id ? { ...x, archived: moved.archived } : x)).filter((x) => !shown.archived || shown.archived === String(x.archived))
       error = ''
       if (events.length === 0 && cursor) load(true)
     } catch (err: any) {
@@ -111,7 +117,7 @@
 
 <div class="stack">
   <div class="toolbar">
-    <Select bind:value={archived} options={[{ value: 'false', label: 'Inbox' }, { value: 'true', label: 'Archive' }]} aria-label="View" style="padding-right: 24px" />
+    <Select bind:value={archived} options={[{ value: 'false', label: 'Inbox' }, { value: 'true', label: 'Archive' }, { value: '', label: 'Both' }]} aria-label="View" style="padding-right: 24px" />
     <Select
       bind:value={project}
       options={[{ value: '', label: 'All projects' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
@@ -135,7 +141,7 @@
       <div class="group">&nbsp;</div>
       <Skeleton rows={6} />
     {:else if events.length === 0}
-      <Empty title={silenced === 'true' ? 'No silenced events' : archived === 'true' ? 'Nothing in the archive' : 'Nothing in the inbox'}>
+      <Empty title={silenced === 'true' ? 'No silenced events' : archived === 'true' ? 'Nothing in the archive' : archived ? 'Nothing in the inbox' : 'No events yet'}>
         {#if archived === 'true'}
           Events you dismiss are kept here.
         {:else if projects.length === 0}
@@ -167,6 +173,7 @@
             <div class="lvl">
               <LevelBadge level={e.level} />
               {#if e.silenced}<span class="silenced caption">silenced</span>{/if}
+              {#if e.archived && !archived}<span class="silenced caption">archived</span>{/if}
             </div>
             <div class="time" title={e.created_at}>{relative(e.created_at, now)}</div>
           </a>
