@@ -10,7 +10,7 @@
   // after a tap, so there has to be something to tap.
   let { onchange, prompt = false }: { onchange?: () => void; prompt?: boolean } = $props()
 
-  type PushState = 'checking' | 'unsupported' | 'needs_install' | 'available' | 'enabled' | 'denied'
+  type PushState = 'checking' | 'insecure' | 'unsupported' | 'needs_install' | 'available' | 'enabled' | 'denied'
   let pushState = $state<PushState>('checking')
   let publicKey = $state('')
   let busy = $state(false)
@@ -19,8 +19,15 @@
   const environment = webPushEnvironment()
   const visible = $derived(!prompt || ((environment.ios || environment.installed) && pushState !== 'checking' && (pushState !== 'enabled' || justEnabled)))
 
-  async function inspect() {
+  /** Looks at this device again, such as after it was removed from the list. */
+  export async function inspect() {
     error = ''
+    justEnabled = false
+    // Browsers hide the push APIs on plain http, and installing would not help.
+    if (window.isSecureContext === false) {
+      pushState = 'insecure'
+      return
+    }
     // Safari on iPhone hides the push APIs until Boop is on the Home Screen, so
     // this has to come before the support check.
     if (environment.ios && !environment.installed) {
@@ -107,11 +114,13 @@
       {#if !prompt}<Button variant="secondary" size="sm" onclick={disable} disabled={busy}>{busy ? 'Disabling' : 'Disable'}</Button>{/if}
     </div>
   {:else if pushState === 'needs_install'}
-    <Notice tone="info">On iPhone, open this page in Safari, choose Share → Add to Home Screen, then open Boop from the new Home Screen icon.</Notice>
+    <Notice tone="info">To get notifications on this iPhone, add Boop to the Home Screen first: in Safari, choose Share → Add to Home Screen. Then open Boop from the new icon and tap Enable notifications.</Notice>
+  {:else if pushState === 'insecure'}
+    <Notice tone="warn">Notifications need HTTPS. Open Boop at its https:// address to turn them on.</Notice>
   {:else if pushState === 'denied'}
-    <Notice tone="warn">Notifications are blocked. Allow them for Boop in iPhone Settings, then return here.</Notice>
+    <Notice tone="warn">Notifications are blocked. Allow them for Boop in {environment.ios ? 'iPhone Settings → Notifications' : "this browser's site settings"}, then reload this page.</Notice>
   {:else if pushState === 'unsupported'}
-    <Notice tone="warn">This browser does not support standards-based Web Push. On iPhone, use the Boop Home Screen app on iOS 16.4 or newer.</Notice>
+    <Notice tone="warn">{environment.ios ? 'This iPhone cannot receive web notifications. Update it to iOS 16.4 or newer.' : 'This browser cannot receive notifications. Try Chrome, Edge, Firefox or Safari.'}</Notice>
   {:else}
     <div class="row spread">
       <span class="secondary">Receive Boop alerts as system notifications on this device.</span>
