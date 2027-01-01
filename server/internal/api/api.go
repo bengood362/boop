@@ -744,17 +744,17 @@ func (s *Server) unarchiveEvent(w http.ResponseWriter, r *http.Request) {
 	s.moveEvent(w, r, s.Events.Unarchive, "event.unarchived")
 }
 
-func (s *Server) moveEvent(w http.ResponseWriter, r *http.Request, move func(context.Context, string, events.Filter) (events.Event, error), logName string) {
+func (s *Server) moveEvent(w http.ResponseWriter, r *http.Request, move func(context.Context, string, events.Filter) (events.Event, events.Moved, error), logName string) {
 	row, ok := eventFilter(w, r)
 	if !ok {
 		return
 	}
-	e, err := move(r.Context(), r.PathValue("id"), row)
+	e, moved, err := move(r.Context(), r.PathValue("id"), row)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.Log.Info(logName, "event_id", e.ID, "grouped", row.Grouped)
+	s.Log.Info(logName, "event_id", e.ID, "grouped", row.Grouped, "events", moved.Events, "pushes_cancelled", moved.PushesCancelled)
 	writeJSON(w, http.StatusOK, e)
 }
 

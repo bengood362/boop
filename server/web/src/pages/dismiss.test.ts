@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/svelte'
 import Inbox from './Inbox.svelte'
 import EventDetail from './EventDetail.svelte'
+import Group from './Group.svelte'
 
 // jsdom has no Web Animations API, which Svelte's transitions and animate: use.
 Element.prototype.getAnimations = () => []
@@ -166,6 +167,87 @@ describe('Inbox', () => {
     render(Inbox)
     ;(await button('Dismiss A')).click()
     await button('Dismiss B')
+  })
+
+  it('drops answers for filters that are no longer picked', async () => {
+    const release: Record<string, () => void> = {}
+    answer = (_, u) => {
+      if (u.pathname !== '/events') return
+      const q = u.searchParams
+      const title = `${q.get('level') ?? 'all'}${q.get('before') ? ' page 2' : ''}`
+      const body = { events: [event(title, title)], next_cursor: title }
+      if (title === 'all') return { body }
+      const failed = { status: 500, body: { error: 'internal', message: 'something went wrong' } }
+      return new Promise((r) => (release[title] = () => r(title === 'warning' ? failed : { body })))
+    }
+    render(Inbox)
+    ;(await button('Load more')).click()
+    await waitFor(() => expect(release['all page 2']).toBeTruthy())
+    pick('Level', 'error')
+    await waitFor(() => expect(release['error']).toBeTruthy())
+    pick('Level', 'warning')
+    await waitFor(() => expect(release['warning']).toBeTruthy())
+    pick('Level', 'critical')
+    await waitFor(() => expect(release['critical']).toBeTruthy())
+
+    // The old answers arrive while the new list is still loading, and after it.
+    release['error']()
+    release['warning']()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('error')).toBeNull()
+    expect(screen.queryByText('something went wrong')).toBeNull()
+    expect((await button('Refresh')).hasAttribute('disabled')).toBe(true)
+    release['critical']()
+    await screen.findByText('critical')
+    release['all page 2']()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText('all page 2')).toBeNull()
+    expect((await button('Load more')).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('cannot load more of a list that is being replaced', async () => {
+    answer = (_, u) => {
+      if (u.pathname !== '/events') return
+      return u.searchParams.get('level') ? new Promise(() => {}) : { body: { events: [event('evt_a', 'A')], next_cursor: 'evt_a' } }
+    }
+    render(Inbox)
+    await button('Load more')
+    pick('Level', 'error')
+    await waitFor(async () => expect((await button('Load more')).hasAttribute('disabled')).toBe(true))
+  })
+
+  it('loads more of the list on screen after another one failed to load', async () => {
+    answer = (_, u) => {
+      if (u.pathname !== '/events') return
+      if (u.searchParams.get('level') === 'error') return { status: 500, body: { error: 'internal', message: 'something went wrong' } }
+      return { body: { events: [event(u.searchParams.get('before') ? 'B' : 'A', u.searchParams.get('before') ? 'B' : 'A')], next_cursor: 'A' } }
+    }
+    render(Inbox)
+    await button('Load more')
+    pick('Level', 'error')
+    await screen.findByText('something went wrong')
+    ;(await button('Load more')).click()
+    await screen.findByText('B')
+  })
+})
+
+describe('Group', () => {
+  const group = (archived: number) => {
+    answer = (_, u) => {
+      if (u.pathname !== '/events') return
+      if (!u.searchParams.get('grouped')) return { body: { events: [event('evt_a', 'A')] } }
+      const count = u.searchParams.get('archived') === 'true' ? archived : 5
+      return { body: { events: count ? [{ ...event('evt_a', 'A'), group: { count, first_seen: '2026-01-01T10:00:00Z', last_seen: '2026-01-01T10:00:00Z' } }] : [] } }
+    }
+    render(Group, { project: 'prj_1', fingerprint: 'disk' })
+  }
+  it('says how many occurrences are archived', async () => {
+    group(3)
+    await screen.findByText('5 occurrences, 3 archived')
+  })
+  it('leaves it out when none are', async () => {
+    group(0)
+    await screen.findByText('5 occurrences')
   })
 })
 

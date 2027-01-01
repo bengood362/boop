@@ -16,12 +16,15 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 - **Alerts survive restarts and outages.** Events waiting to be pushed were held in memory and lost when Boop stopped, and a push that failed twice was dropped. They are now saved with the event, resumed on start, and retried for up to 24 hours (at most 5 minutes apart). Devices that already received an alert are skipped. An alert can repeat only if Boop is killed after a push service accepts it and before that is recorded; the repeat carries the same id, so it normally replaces the first.
 - **Silenced events links.** The links in Settings and on a silenced event's page open the list instead of "Nothing here", and include dismissed events.
 - **Restarts no longer sign you out.** Admin logins were held in memory. They are now saved in SQLite as hashes. Upgrading asks for one last sign-in. A database error while checking a login now returns 500 instead of showing the sign-in screen.
+- **Inbox shows only what you picked.** Changing a filter or view while a list was still loading could leave rows of the old one on screen.
+- **Group page counts.** The header says how many occurrences are archived, so it no longer seems to disagree with the inbox row.
+- **Dismissal logs.** `event.archived` and `event.unarchived` log how many events moved and how many pushes were cancelled; `push.retry_scheduled` is logged only when there will be a retry.
 
 ### Security
+- **Other websites cannot make changes.** A page open in your browser could change Boop's settings or add silence rules: with `BOOP_ALLOW_NO_AUTH=true` from any site, with a login from other apps on the same site. Such requests get `403 cross_origin`. Requests with a project, device or Sentry key are not affected.
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.
 - **Admin login required.** Boop refuses to start without `BOOP_ADMIN_USER`/`BOOP_ADMIN_PASSWORD` (opt out with `BOOP_ALLOW_NO_AUTH=true`) and refuses the password that used to ship in `.env.example`.
 - **No third-party requests from the web UI.** Figtree is bundled instead of loaded from Google Fonts.
-- **Other websites cannot make changes.** A page open in your browser could change Boop's settings or add silence rules: with `BOOP_ALLOW_NO_AUTH=true` from any site, with a login from other apps on the same site. Such requests get `403 cross_origin`. Requests with a project, device or Sentry key are not affected.
 - **MCP endpoint off by default.** Enable it under Settings → MCP. Installs that never touched the switch must turn it on.
 
 ## [1.3.0] — 2026-08-30

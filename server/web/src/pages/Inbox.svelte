@@ -27,6 +27,7 @@
   let archived = $state(linked ? '' : 'false')
   let moving = $state('')
   let shown: EventQuery = {} // filters of the rows on screen; the pickers may be ahead of them
+  let picks = 0 // times the pickers changed; an answer for an earlier pick is dropped
   let moves = 0 // rows moved so far; tells load() that its answer is out of date
   let now = $state(new Date())
   // Collapse repeats of the same fingerprint into one row. Remembered per browser.
@@ -49,13 +50,15 @@
   }
 
   async function load(reset = true) {
+    const pick = picks
     try {
       error = ''
       if (reset) loading = true
       else loadingMore = true
       const started = moves
-      const row = { level, silenced, archived, grouped }
-      const page = await api.events({ project, ...row, before: reset ? undefined : cursor, limit: 50 })
+      const row = reset ? { project, level, silenced, archived, grouped } : shown
+      const page = await api.events({ ...row, before: reset ? undefined : cursor, limit: 50 })
+      if (pick !== picks) return
       if (started !== moves) return await load(reset)
       // A refresh may have brought some of the next page already.
       events = reset ? page.events : [...events, ...page.events.filter((x) => !events.some((e) => e.id === x.id))]
@@ -63,10 +66,9 @@
       cursor = page.next_cursor
       now = new Date()
     } catch (e: any) {
-      error = e.message
+      if (pick === picks) error = e.message
     } finally {
-      loading = false
-      loadingMore = false
+      if (pick === picks) loading = loadingMore = false
     }
   }
 
@@ -91,6 +93,7 @@
     silenced
     archived
     grouped
+    picks++
     load(true)
   })
   $effect(() => {
@@ -183,7 +186,7 @@
       {/each}
       {#if cursor}
         <div class="more">
-          <Button variant="ghost" size="sm" onclick={() => load(false)} disabled={loadingMore}>{loadingMore ? 'Loading' : 'Load more'}</Button>
+          <Button variant="ghost" size="sm" onclick={() => load(false)} disabled={loading || loadingMore}>{loadingMore ? 'Loading' : 'Load more'}</Button>
         </div>
       {/if}
     {/if}
