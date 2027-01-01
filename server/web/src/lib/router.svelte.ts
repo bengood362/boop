@@ -7,7 +7,7 @@ export interface Route {
 }
 
 function parse(path: string): Route {
-  const p = path.replace(/\/+$/, '') || '/'
+  const p = path.replace(/\?.*$/, '').replace(/\/+$/, '') || '/'
   if (p === '/') return { name: 'inbox', params: {} }
   const ev = p.match(/^\/events\/([^/]+)$/)
   if (ev) return { name: 'event', params: { id: decodeURIComponent(ev[1]) } }

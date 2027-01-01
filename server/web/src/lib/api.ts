@@ -49,6 +49,7 @@ export interface Event {
   created_at: string
   silenced: boolean
   silence_id?: string
+  archived: boolean
   actions?: EventAction[]
   group?: GroupInfo
 }
@@ -199,6 +200,26 @@ export function setLoginHandler(fn: () => void) {
   onLoginRequired = fn
 }
 
+/** Filters of the events listing. */
+export interface EventQuery {
+  project?: string
+  level?: string
+  source?: string
+  fingerprint?: string
+  before?: string
+  limit?: number
+  silenced?: string
+  archived?: string
+  grouped?: boolean
+}
+
+function queryString(params: EventQuery): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && v !== false) q.set(k, String(v))
+  const qs = q.toString()
+  return qs ? '?' + qs : ''
+}
+
 export const api = {
   me: () => request<AuthState>('GET', '/api/v1/auth/me'),
   login: (username: string, password: string) => request<AuthState>('POST', '/api/v1/auth/login', { username, password }),
@@ -208,14 +229,13 @@ export const api = {
   settings: () => request<Settings>('GET', '/api/v1/settings'),
   updateSettings: (patch: Partial<Settings>) => request<Settings>('PATCH', '/api/v1/settings', patch),
 
-  events: (params: { project?: string; level?: string; source?: string; fingerprint?: string; before?: string; limit?: number; silenced?: string; grouped?: boolean } = {}) => {
-    const q = new URLSearchParams()
-    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && v !== false) q.set(k, String(v))
-    const qs = q.toString()
-    return request<EventPage>('GET', '/api/v1/events' + (qs ? '?' + qs : ''))
-  },
+  events: (params: EventQuery = {}) => request<EventPage>('GET', '/api/v1/events' + queryString(params)),
   event: (id: string) => request<Event>('GET', `/api/v1/events/${encodeURIComponent(id)}`),
   eventDeliveries: (id: string) => request<{ deliveries: Delivery[] }>('GET', `/api/v1/events/${encodeURIComponent(id)}/deliveries`),
+  /** Dismiss an event. With the filters of a grouped listing, its whole row goes. */
+  archiveEvent: (id: string, row: EventQuery = {}) => request<Event>('POST', `/api/v1/events/${encodeURIComponent(id)}/archive${queryString(row)}`),
+  /** Put an event, or its whole row, back in the inbox. */
+  unarchiveEvent: (id: string, row: EventQuery = {}) => request<Event>('POST', `/api/v1/events/${encodeURIComponent(id)}/unarchive${queryString(row)}`),
 
   projects: () => request<{ projects: Project[] }>('GET', '/api/v1/projects'),
   createProject: (input: { name: string; icon?: string }) => request<ProjectCreated>('POST', '/api/v1/projects', input),

@@ -60,7 +60,7 @@
     { label: 'Devices', href: '/devices' },
     { label: 'Settings', href: '/settings' },
   ]
-  const activeTab = $derived(route.name === 'event' || route.name === 'group' ? '/' : router.path)
+  const activeTab = $derived(route.name === 'event' || route.name === 'group' ? '/' : router.path.replace(/\?.*$/, ''))
 </script>
 
 <div class="page">

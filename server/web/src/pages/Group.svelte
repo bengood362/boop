@@ -89,7 +89,7 @@
             <div class="title">{e.title}</div>
             {#if e.body}<div class="body">{e.body}</div>{/if}
           </div>
-          <div class="lvl"><LevelBadge level={e.level} />{#if e.silenced}<span class="caption silenced">silenced</span>{/if}</div>
+          <div class="lvl"><LevelBadge level={e.level} />{#if e.silenced}<span class="caption silenced">silenced</span>{/if}{#if e.archived}<span class="caption silenced">archived</span>{/if}</div>
           <div class="time" title={e.created_at}>{relative(e.created_at, now)}</div>
         </a>
       {/each}

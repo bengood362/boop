@@ -104,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/projects/{id}", s.adminAuth(s.deleteProject))
 	mux.Handle("POST /api/v1/projects/{id}/rotate-key", s.adminAuth(s.rotateProjectKey))
 	mux.Handle("POST /api/v1/events/{id}/unsilence", s.adminAuth(s.unsilenceEvent))
+	mux.Handle("POST /api/v1/events/{id}/archive", s.adminAuth(s.archiveEvent))
+	mux.Handle("POST /api/v1/events/{id}/unarchive", s.adminAuth(s.unarchiveEvent))
 	mux.Handle("GET /api/v1/silences/{id}", s.adminAuth(s.getSilence))
 	mux.Handle("GET /api/v1/silences", s.adminAuth(s.listSilences))
 	mux.Handle("POST /api/v1/silences", s.adminAuth(s.createSilence))
@@ -623,25 +625,39 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"id": e.ID, "created_at": e.CreatedAt})
 }
 
-func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
+// eventFilter reads the listing filters from the query string. On a bad value
+// it writes the error response and returns false.
+func eventFilter(w http.ResponseWriter, r *http.Request) (events.Filter, bool) {
 	q := r.URL.Query()
 	f := events.Filter{ProjectID: q.Get("project"), Level: q.Get("level"), Source: q.Get("source"), Fingerprint: q.Get("fingerprint"), Before: q.Get("before"),
 		Since: q.Get("since"), Until: q.Get("until"), Grouped: q.Get("grouped") == "true" || q.Get("grouped") == "1"}
 	if f.Level != "" && !levels.Valid(f.Level) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid", "level must be one of "+strings.Join(levels.All, ", "))
-		return
+		return f, false
 	}
 	if v := q.Get("silenced"); v != "" {
 		b := v == "true" || v == "1"
 		f.Silenced = &b
 	}
+	if v := q.Get("archived"); v != "" {
+		b := v == "true" || v == "1"
+		f.Archived = &b
+	}
 	if l := q.Get("limit"); l != "" {
 		n, err := strconv.Atoi(l)
 		if err != nil || n <= 0 {
 			writeError(w, http.StatusUnprocessableEntity, "invalid", "limit must be a positive integer")
-			return
+			return f, false
 		}
 		f.Limit = n
+	}
+	return f, true
+}
+
+func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
+	f, ok := eventFilter(w, r)
+	if !ok {
+		return
 	}
 	page, err := s.Events.List(r.Context(), f)
 	if err != nil {
@@ -671,6 +687,28 @@ func (s *Server) eventDeliveries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deliveries": d})
+}
+
+func (s *Server) archiveEvent(w http.ResponseWriter, r *http.Request) {
+	s.moveEvent(w, r, s.Events.Archive, "event.archived")
+}
+
+func (s *Server) unarchiveEvent(w http.ResponseWriter, r *http.Request) {
+	s.moveEvent(w, r, s.Events.Unarchive, "event.unarchived")
+}
+
+func (s *Server) moveEvent(w http.ResponseWriter, r *http.Request, move func(context.Context, string, events.Filter) (events.Event, error), logName string) {
+	row, ok := eventFilter(w, r)
+	if !ok {
+		return
+	}
+	e, err := move(r.Context(), r.PathValue("id"), row)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Log.Info(logName, "event_id", e.ID, "grouped", row.Grouped)
+	writeJSON(w, http.StatusOK, e)
 }
 
 // pushUnlessSilenced settles an event stored with CreateQueued.

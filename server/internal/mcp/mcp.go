@@ -113,6 +113,7 @@ type ListEventsIn struct {
 	Since       string `json:"since,omitempty" jsonschema:"RFC 3339 timestamp; only events received at or after this time"`
 	Until       string `json:"until,omitempty" jsonschema:"RFC 3339 timestamp; only events received before this time"`
 	Silenced    *bool  `json:"silenced,omitempty" jsonschema:"true for only silenced events, false for only pushed ones; omit for both"`
+	Archived    *bool  `json:"archived,omitempty" jsonschema:"true for only events the owner dismissed, false for only those still in the inbox; omit for both"`
 	Grouped     bool   `json:"grouped,omitempty" jsonschema:"collapse repeats of the same fingerprint into one row with a count"`
 	Before      string `json:"before,omitempty" jsonschema:"cursor from a previous call's next_cursor"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"1-100, default 25"`
@@ -143,6 +144,7 @@ type EventSummary struct {
 	OccurredAt  string            `json:"occurred_at"`
 	CreatedAt   string            `json:"created_at" jsonschema:"when the server received it"`
 	Silenced    bool              `json:"silenced,omitempty"`
+	Archived    bool              `json:"archived,omitempty" jsonschema:"the owner dismissed it from the inbox"`
 	DataKeys    []string          `json:"data_keys,omitempty" jsonschema:"top-level keys present in the data payload (fetch with get_event)"`
 	Actions     []events.Action   `json:"actions,omitempty"`
 	Group       *events.GroupInfo `json:"group,omitempty" jsonschema:"present in grouped listings: how many times this fingerprint occurred and when"`
@@ -155,7 +157,7 @@ type EventsOut struct {
 
 func (t *tools) listEvents(ctx context.Context, _ *sdk.CallToolRequest, in ListEventsIn) (*sdk.CallToolResult, EventsOut, error) {
 	f := events.Filter{ProjectID: in.Project, Level: in.Level, Source: in.Source, Fingerprint: in.Fingerprint, Since: in.Since, Until: in.Until,
-		Silenced: in.Silenced, Grouped: in.Grouped, Before: in.Before, Limit: in.Limit}
+		Silenced: in.Silenced, Archived: in.Archived, Grouped: in.Grouped, Before: in.Before, Limit: in.Limit}
 	return t.list(ctx, f)
 }
 
@@ -190,7 +192,7 @@ func (t *tools) list(ctx context.Context, f events.Filter) (*sdk.CallToolResult,
 
 func summarise(e events.Event) EventSummary {
 	s := EventSummary{ID: e.ID, Project: e.ProjectName, ProjectID: e.ProjectID, Level: e.Level, Title: e.Title, Body: e.Body, Source: e.Source, Type: e.Type,
-		Fingerprint: e.Fingerprint, ExternalID: e.ExternalID, OccurredAt: e.OccurredAt, CreatedAt: e.CreatedAt, Silenced: e.Silenced, Actions: e.Actions, Group: e.Group}
+		Fingerprint: e.Fingerprint, ExternalID: e.ExternalID, OccurredAt: e.OccurredAt, CreatedAt: e.CreatedAt, Silenced: e.Silenced, Archived: e.Archived, Actions: e.Actions, Group: e.Group}
 	var data map[string]json.RawMessage
 	if json.Unmarshal(e.Data, &data) == nil {
 		for k := range data {
