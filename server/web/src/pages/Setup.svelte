@@ -51,9 +51,9 @@
     testMsg = ''
     try {
       const r = await api.test()
-      if (r.deliveries.length === 0) testMsg = 'Event created. No phone with push registered yet, so nothing was sent.'
-      else if (!r.apns_configured) testMsg = 'Event created, but APNs is not configured so the push was skipped.'
+      if (r.deliveries.length === 0) testMsg = 'Event created, but nothing was sent: no device has notifications enabled yet.'
       else if (r.deliveries.every((d) => d.status === 'sent')) testMsg = `Sent to ${r.deliveries.length} device${r.deliveries.length === 1 ? '' : 's'}. Check your phone.`
+      else if (!r.apns_configured && r.deliveries.every((d) => d.status === 'skipped')) testMsg = 'Event created, but APNs is not configured so the push was skipped.'
       else testMsg = 'Push failed: ' + r.deliveries.map((d) => d.error).join('; ')
     } catch (e: any) {
       testMsg = e.message
@@ -124,7 +124,8 @@
     </Card>
   {:else if step === 2}
     <Card title="iPhone">
-      <p class="lead secondary">Build the open-source Boop iOS app with your own Apple team and bundle identifier, install it on your phone, then pair it here.</p>
+      <p class="lead secondary"><strong>Without an Apple Developer account:</strong> open this address in Safari on your iPhone, choose Share → Add to Home Screen, open Boop from the new icon, then tap Enable notifications. You can skip the rest of this step.</p>
+      <p class="lead secondary"><strong>With one:</strong> build the open-source Boop iOS app with your own Apple team and bundle identifier, install it on your phone, then pair it here.</p>
       {#if paired}
         <div style="margin-top: 12px"><StatusDot tone="ok">{status?.devices} device{status?.devices === 1 ? '' : 's'} paired</StatusDot></div>
       {/if}

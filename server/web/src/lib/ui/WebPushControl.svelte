@@ -5,23 +5,30 @@
   import Notice from './Notice.svelte'
   import StatusDot from './StatusDot.svelte'
 
-  let { onchange }: { onchange?: () => void } = $props()
+  // `prompt` is the reminder shown above every page on a phone or installed app.
+  // It disappears once this device is set up. Browsers only ask for permission
+  // after a tap, so there has to be something to tap.
+  let { onchange, prompt = false }: { onchange?: () => void; prompt?: boolean } = $props()
 
   type PushState = 'checking' | 'unsupported' | 'needs_install' | 'available' | 'enabled' | 'denied'
   let pushState = $state<PushState>('checking')
   let publicKey = $state('')
   let busy = $state(false)
   let error = $state('')
+  let justEnabled = $state(false)
   const environment = webPushEnvironment()
+  const visible = $derived(!prompt || ((environment.ios || environment.installed) && pushState !== 'checking' && (pushState !== 'enabled' || justEnabled)))
 
   async function inspect() {
     error = ''
-    if (!environment.supported) {
-      pushState = 'unsupported'
-      return
-    }
+    // Safari on iPhone hides the push APIs until Boop is on the Home Screen, so
+    // this has to come before the support check.
     if (environment.ios && !environment.installed) {
       pushState = 'needs_install'
+      return
+    }
+    if (!environment.supported) {
+      pushState = 'unsupported'
       return
     }
     try {
@@ -60,6 +67,7 @@
       })
       rememberedSubscription.set(saved.id)
       pushState = 'enabled'
+      justEnabled = true
       onchange?.()
     } catch (cause) {
       error = cause instanceof Error ? cause.message : 'Could not enable Web Push.'
@@ -89,13 +97,14 @@
   }
 </script>
 
-<div class="control">
+{#if visible}
+<div class="control" class:prompt>
   {#if pushState === 'checking'}
     <span class="muted">Checking this browser…</span>
   {:else if pushState === 'enabled'}
     <div class="row spread">
       <StatusDot tone="ok">Notifications enabled on this device</StatusDot>
-      <Button variant="secondary" size="sm" onclick={disable} disabled={busy}>{busy ? 'Disabling' : 'Disable'}</Button>
+      {#if !prompt}<Button variant="secondary" size="sm" onclick={disable} disabled={busy}>{busy ? 'Disabling' : 'Disable'}</Button>{/if}
     </div>
   {:else if pushState === 'needs_install'}
     <Notice tone="info">On iPhone, open this page in Safari, choose Share → Add to Home Screen, then open Boop from the new Home Screen icon.</Notice>
@@ -111,8 +120,10 @@
   {/if}
   {#if error}<Notice tone="bad">{error}</Notice>{/if}
 </div>
+{/if}
 
 <style>
   .control { display: flex; flex-direction: column; gap: 12px; }
+  .prompt { margin-bottom: var(--up-space-5); padding: 14px 16px; border-radius: var(--up-radius-tooltip); box-shadow: var(--up-ring-inset); }
   .spread { justify-content: space-between; flex-wrap: wrap; }
 </style>
