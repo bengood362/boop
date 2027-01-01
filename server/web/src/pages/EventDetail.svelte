@@ -22,6 +22,7 @@
   let silenceOpen = $state(false)
   let silenceDone = $state<string | null>(null)
   let silenceBusy = $state(false)
+  let moving = $state(false)
   let rule = $state<Silence | null>(null)
 
   async function loadRule(e: Event) {
@@ -55,6 +56,18 @@
       error = e.message
     } finally {
       silenceBusy = false
+    }
+  }
+
+  async function move() {
+    if (!event) return
+    moving = true
+    try {
+      event = await (event.archived ? api.unarchiveEvent : api.archiveEvent)(event.id)
+    } catch (e: any) {
+      error = e.message
+    } finally {
+      moving = false
     }
   }
 
@@ -106,7 +119,10 @@
   <div class="crumb-row">
     <div class="crumb"><a href="/" onclick={link}>Inbox</a><span class="faint">/</span><span class="muted mono">{id}</span></div>
     {#if event}
-      <Button variant="secondary" size="sm" onclick={() => (silenceOpen = !silenceOpen)} disabled={silenceBusy}>{silenceOpen ? 'Cancel' : 'Silence events like this'}</Button>
+      <div class="crumb-actions">
+        <Button variant="secondary" size="sm" onclick={() => (silenceOpen = !silenceOpen)} disabled={silenceBusy}>{silenceOpen ? 'Cancel' : 'Silence events like this'}</Button>
+        <Button variant="secondary" size="sm" onclick={move} disabled={moving}>{event.archived ? 'Put back' : 'Dismiss'}</Button>
+      </div>
     {/if}
   </div>
   {#if event && silenceOpen}
@@ -169,6 +185,7 @@
           <LevelBadge level={event.level} />
           {#if event.source}<span class="faint">·</span><span class="muted">{event.source}</span>{/if}
           {#if event.type}<span class="faint">·</span><span class="muted">{event.type}</span>{/if}
+          {#if event.archived}<span class="faint">·</span><span class="muted">archived</span>{/if}
         </div>
         <h1>{event.title}</h1>
         {#if event.body}<p class="body">{event.body}</p>{/if}
@@ -319,7 +336,8 @@
   .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font: var(--up-type-meta); }
   h1 { font: var(--up-type-metric); letter-spacing: -0.01em; word-break: break-word; }
   .body { font: var(--up-type-status-line); color: var(--up-text-secondary); white-space: pre-wrap; word-break: break-word; }
-  .crumb-row { display: flex; align-items: center; justify-content: space-between; gap: var(--up-space-3); }
+  .crumb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--up-space-3); }
+  .crumb-actions { display: flex; gap: var(--up-space-2); }
   .silence-menu { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-tooltip); background: var(--up-bg); }
   .rule { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: var(--up-type-meta); }
   .pill { font: var(--up-type-code); padding: 3px 10px; border-radius: var(--up-radius-pill); background: var(--up-accent-tint); color: var(--up-accent-hover); }

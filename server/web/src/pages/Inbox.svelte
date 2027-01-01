@@ -22,6 +22,9 @@
   let project = $state('')
   let level = $state('')
   let silenced = $state(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('silenced') ?? '' : '')
+  let archived = $state('false')
+  let moving = $state('')
+  let moves = 0 // rows moved so far; tells load() that its answer is out of date
   let now = $state(new Date())
   // Collapse repeats of the same fingerprint into one row. Remembered per browser.
   let grouped = $state(readGrouped())
@@ -47,7 +50,9 @@
       error = ''
       if (reset) loading = true
       else loadingMore = true
-      const page = await api.events({ project, level, silenced, grouped, before: reset ? undefined : cursor, limit: 50 })
+      const started = moves
+      const page = await api.events({ project, level, silenced, archived, grouped, before: reset ? undefined : cursor, limit: 50 })
+      if (started !== moves) return await load(reset)
       events = reset ? page.events : [...events, ...page.events]
       cursor = page.next_cursor
       now = new Date()
@@ -59,10 +64,26 @@
     }
   }
 
+  async function move(e: Event) {
+    moving = e.id
+    try {
+      await (e.archived ? api.unarchiveEvent : api.archiveEvent)(e.id, { level, silenced, archived, grouped })
+      moves++
+      events = events.filter((x) => x.id !== e.id)
+      error = ''
+      if (events.length === 0 && cursor) load(true)
+    } catch (err: any) {
+      error = err.message
+    } finally {
+      moving = ''
+    }
+  }
+
   $effect(() => {
     project
     level
     silenced
+    archived
     grouped
     load(true)
   })
@@ -90,6 +111,7 @@
 
 <div class="stack">
   <div class="toolbar">
+    <Select bind:value={archived} options={[{ value: 'false', label: 'Inbox' }, { value: 'true', label: 'Archive' }]} aria-label="View" style="padding-right: 24px" />
     <Select
       bind:value={project}
       options={[{ value: '', label: 'All projects' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
@@ -101,8 +123,7 @@
       <input type="checkbox" checked={grouped} onchange={(e) => setGrouped((e.currentTarget as HTMLInputElement).checked)} />
       Group repeats
     </label>
-    <span class="spacer"></span>
-    <Button variant="secondary" size="sm" onclick={() => load(true)} disabled={loading}>Refresh</Button>
+    <Button variant="secondary" size="sm" style="margin-left: auto" onclick={() => load(true)} disabled={loading}>Refresh</Button>
   </div>
 
   {#if error}
@@ -114,8 +135,10 @@
       <div class="group">&nbsp;</div>
       <Skeleton rows={6} />
     {:else if events.length === 0}
-      <Empty title={silenced === 'true' ? 'No silenced events' : 'No events yet'}>
-        {#if projects.length === 0}
+      <Empty title={silenced === 'true' ? 'No silenced events' : archived === 'true' ? 'Nothing in the archive' : 'Nothing in the inbox'}>
+        {#if archived === 'true'}
+          Events you dismiss are kept here.
+        {:else if projects.length === 0}
           <a href="/projects" onclick={link}>Create a project</a> to get an API key, then send your first boop.
         {:else}
           Send one with curl or a client, or use the test button in <a href="/settings" onclick={link}>settings</a>.
@@ -126,7 +149,8 @@
         <div class="group" in:soft>{g.label}</div>
         {#each g.items as e, i (e.id)}
           {@const repeats = e.group && e.group.count > 1 ? e.group : null}
-          <a class="ev" href={repeats ? groupPath(e.project_id, e.fingerprint) : `/events/${e.id}`} onclick={link} in:rowIn={{ i: gi * 4 + i }} animate:reorder>
+          <div class="item" in:rowIn={{ i: gi * 4 + i }} animate:reorder>
+          <a class="ev" href={repeats ? groupPath(e.project_id, e.fingerprint) : `/events/${e.id}`} onclick={link}>
             <div class="proj">
               <ProjectIcon icon={e.project_icon} size={14} />
               <span>{e.project_name}</span>
@@ -146,6 +170,8 @@
             </div>
             <div class="time" title={e.created_at}>{relative(e.created_at, now)}</div>
           </a>
+          <button type="button" class="move" onclick={() => move(e)} disabled={moving === e.id} aria-label="{e.archived ? 'Put back' : 'Dismiss'} {e.title}">{e.archived ? 'Put back' : 'Dismiss'}</button>
+          </div>
         {/each}
       {/each}
       {#if cursor}
@@ -158,16 +184,20 @@
 </div>
 
 <style>
-  .toolbar { display: flex; gap: var(--up-space-3); align-items: center; flex-wrap: wrap; }
-  .spacer { flex: 1; }
+  .toolbar { display: flex; gap: var(--up-space-2); align-items: center; flex-wrap: wrap; }
   .group {
     font: var(--up-type-caption);
     color: var(--up-text-faint);
     padding: 10px var(--up-space-4) 6px;
     text-transform: none;
   }
-  .group + .ev { border-top: none; }
+  .item { display: flex; }
+  .move { flex: none; padding: 0 var(--up-space-4); border: none; border-radius: var(--up-radius-control); background: none; cursor: pointer; font: var(--up-type-caption); color: var(--up-text-secondary); transition: background 120ms ease-out; }
+  .move:hover:not(:disabled) { background: var(--up-bg-hover); color: var(--up-ink); }
+  .move:disabled { color: var(--up-text-inactive); cursor: default; }
   .ev {
+    flex: 1;
+    min-width: 0;
     display: grid;
     grid-template-columns: 120px minmax(0, 1fr) 40px 64px;
     gap: var(--up-space-4);
