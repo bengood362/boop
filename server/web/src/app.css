@@ -1,3 +1,9 @@
+/* Figtree is bundled (OFL, see assets/fonts/OFL.txt) so the UI makes no third-party requests. */
+@font-face { font-family: 'Figtree'; font-weight: 400; font-display: swap; src: url('./assets/fonts/Figtree-Regular.ttf') format('truetype'); }
+@font-face { font-family: 'Figtree'; font-weight: 500; font-display: swap; src: url('./assets/fonts/Figtree-Medium.ttf') format('truetype'); }
+@font-face { font-family: 'Figtree'; font-weight: 600; font-display: swap; src: url('./assets/fonts/Figtree-SemiBold.ttf') format('truetype'); }
+@font-face { font-family: 'Figtree'; font-weight: 700; font-display: swap; src: url('./assets/fonts/Figtree-Bold.ttf') format('truetype'); }
+
 /* Design tokens — copied verbatim from Design System/tokens/*.css */
 :root {
   color-scheme: light dark;

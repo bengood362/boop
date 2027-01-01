@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type Device, type PairingToken } from '../lib/api'
+  import { api, type Device, type PairingToken, type WebPushSubscription } from '../lib/api'
   import { relative } from '../lib/format'
   import Card from '../lib/ui/Card.svelte'
   import Button from '../lib/ui/Button.svelte'
@@ -14,6 +14,7 @@
   let { embedded = false, onpaired }: { embedded?: boolean; onpaired?: () => void } = $props()
 
   let devices = $state<Device[]>([])
+  let browsers = $state<WebPushSubscription[]>([])
   let loaded = $state(false)
   let pairing = $state<PairingToken | null>(null)
   let error = $state('')
@@ -22,7 +23,9 @@
 
   async function load() {
     try {
-      devices = (await api.devices()).devices
+      const [d, b] = await Promise.all([api.devices(), api.webPushSubscriptions()])
+      devices = d.devices
+      browsers = b.subscriptions
       now = new Date()
     } catch (e: any) {
       error = e.message
@@ -53,6 +56,15 @@
   async function remove(d: Device) {
     try {
       await api.deleteDevice(d.id)
+      await load()
+    } catch (e: any) {
+      error = e.message
+    }
+  }
+
+  async function removeBrowser(b: WebPushSubscription) {
+    try {
+      await api.removeWebPushSubscription(b.id)
       await load()
     } catch (e: any) {
       error = e.message
@@ -133,6 +145,29 @@
             </div>
             <div class="r muted">{d.last_seen_at ? relative(d.last_seen_at, now) : 'Never'}</div>
             <div class="r"><Button variant="danger" size="sm" onclick={() => remove(d)}>Remove</Button></div>
+          </div>
+        {/each}
+      {/if}
+    </Card>
+
+    <Card title="Web Push devices" flush>
+      {#if !loaded}
+        <Skeleton rows={1} />
+      {:else if browsers.length === 0}
+        <Empty title="No Web Push devices">Enable notifications in Settings on the device that should receive them.</Empty>
+      {:else}
+        <div class="thead caption faint">
+          <div>Name</div><div>Push</div><div class="r">Last sent</div><div></div>
+        </div>
+        {#each browsers as b (b.id)}
+          <div class="dev" animate:reorder in:soft out:soft>
+            <div class="dn">
+              <div class="setting">{b.name}</div>
+              <div class="caption faint">added {relative(b.created_at, now)}</div>
+            </div>
+            <div><StatusDot tone="ok">Registered</StatusDot></div>
+            <div class="r muted">{b.last_success_at ? relative(b.last_success_at, now) : 'Never'}</div>
+            <div class="r"><Button variant="danger" size="sm" onclick={() => removeBrowser(b)}>Remove</Button></div>
           </div>
         {/each}
       {/if}

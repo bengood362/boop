@@ -233,6 +233,10 @@ func (c *Client) send(ctx context.Context, deviceToken string, n Notification) (
 	req.Header.Set("apns-topic", c.bundleID)
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-priority", "10")
+	if n.EventID != "" {
+		// A repeat of the same event replaces the first instead of stacking up.
+		req.Header.Set("apns-collapse-id", n.EventID)
+	}
 	req.Header.Set("content-type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {

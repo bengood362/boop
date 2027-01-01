@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,10 +27,12 @@ import (
 	"github.com/chrisgreg/boop/server/internal/projects"
 	"github.com/chrisgreg/boop/server/internal/settings"
 	"github.com/chrisgreg/boop/server/internal/silences"
+	"github.com/chrisgreg/boop/server/internal/webpush"
 )
 
 // fakeSender records notifications instead of talking to APNs.
 type fakeSender struct {
+	mu   sync.Mutex
 	sent []sentPush
 	err  error
 }
@@ -38,7 +42,33 @@ type sentPush struct {
 	n     apns.Notification
 }
 
+type fakeWebPushSender struct {
+	sent []sentWebPush
+	err  error
+}
+
+type sentWebPush struct {
+	subscription webpush.Subscription
+	n            webpush.Notification
+}
+
+func (f *fakeWebPushSender) Send(_ context.Context, sub webpush.Subscription, n webpush.Notification) (string, error) {
+	f.sent = append(f.sent, sentWebPush{subscription: sub, n: n})
+	if f.err != nil {
+		return "", f.err
+	}
+	return "web-message-id", nil
+}
+
+func (f *fakeSender) all() []sentPush {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
+}
+
 func (f *fakeSender) Send(_ context.Context, token string, n apns.Notification) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.sent = append(f.sent, sentPush{token, n})
 	if f.err != nil {
 		return "", f.err
@@ -47,10 +77,11 @@ func (f *fakeSender) Send(_ context.Context, token string, n apns.Notification) 
 }
 
 type env struct {
-	t      *testing.T
-	srv    *httptest.Server
-	server *Server
-	sender *fakeSender
+	t         *testing.T
+	srv       *httptest.Server
+	server    *Server
+	sender    *fakeSender
+	webSender *fakeWebPushSender
 }
 
 func newEnv(t *testing.T) *env {
@@ -63,23 +94,31 @@ func newEnv(t *testing.T) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dev := devices.New(db)
 	sender := &fakeSender{}
+	webStore := webpush.NewStore(db)
+	webClient, err := webpush.NewClient(context.Background(), webStore, "https://boop.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webSender := &fakeWebPushSender{}
 	s := &Server{
-		Config:     config.Config{DatabasePath: "test.db", RetentionDays: 30, APNS: config.APNS{Environment: "sandbox"}},
-		DB:         db,
-		Log:        log,
-		Settings:   settings.New(db),
-		Projects:   projects.New(db),
-		Devices:    dev,
-		Pairing:    pairing.New(db, dev),
-		Events:     events.New(db),
-		Silences:   silences.New(db),
-		Dispatcher: delivery.New(db, dev, sender, log),
-		Admin:      auth.NewAdmin("", ""),
-		StartedAt:  time.Now(),
+		Config:        config.Config{DatabasePath: "test.db", RetentionDays: 30, APNS: config.APNS{Environment: "sandbox"}},
+		DB:            db,
+		Log:           log,
+		Settings:      settings.New(db),
+		Projects:      projects.New(db),
+		Devices:       dev,
+		Pairing:       pairing.New(db, dev),
+		Events:        events.New(db),
+		Silences:      silences.New(db),
+		WebPush:       webStore,
+		Dispatcher:    delivery.New(db, dev, sender, webStore, webSender, log),
+		WebPushClient: webClient,
+		Admin:         auth.NewAdmin("", ""),
+		StartedAt:     time.Now(),
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, server: s, sender: sender}
+	return &env{t: t, srv: srv, server: s, sender: sender, webSender: webSender}
 }
 
 type resp struct {
@@ -573,11 +612,11 @@ func TestDeliveryFanOut(t *testing.T) {
 	if len(dl) != 2 {
 		t.Fatalf("deliveries = %d, want 2 (only devices with tokens)", len(dl))
 	}
-	if dl[0].(map[string]any)["status"] != "sent" || len(e.sender.sent) != 2 {
+	if dl[0].(map[string]any)["status"] != "sent" || len(e.sender.all()) != 2 {
 		t.Errorf("deliveries: %s", r.raw)
 	}
-	if e.sender.sent[0].n.Title != "Uini · Test boop" || e.sender.sent[0].n.EventID == "" || e.sender.sent[0].n.ProjectID != pid {
-		t.Errorf("notification = %+v", e.sender.sent[0].n)
+	if e.sender.all()[0].n.Title != "Uini · Test boop" || e.sender.all()[0].n.EventID == "" || e.sender.all()[0].n.ProjectID != pid {
+		t.Errorf("notification = %+v", e.sender.all()[0].n)
 	}
 	evID := r.body["event"].(map[string]any)["id"].(string)
 	r = e.do("GET", "/api/v1/events/"+evID+"/deliveries", "", nil)
@@ -589,27 +628,27 @@ func TestDeliveryFanOut(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.server.Dispatcher.Start(ctx)
-	before := len(e.sender.sent)
+	before := len(e.sender.all())
 	e.do("POST", "/api/v1/events", key, map[string]string{"title": "Critical thing", "level": "critical"})
 	deadline := time.Now().Add(3 * time.Second)
-	for len(e.sender.sent) < before+2 && time.Now().Before(deadline) {
+	for len(e.sender.all()) < before+2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(e.sender.sent) != before+2 {
-		t.Fatalf("async delivery: sent %d", len(e.sender.sent)-before)
+	if len(e.sender.all()) != before+2 {
+		t.Fatalf("async delivery: sent %d", len(e.sender.all())-before)
 	}
-	if !e.sender.sent[len(e.sender.sent)-1].n.Prominent {
+	if !e.sender.all()[len(e.sender.all())-1].n.Prominent {
 		t.Error("critical should be prominent")
 	}
 
 	// Notifications respect project preferences.
 	e.do("PATCH", "/api/v1/projects/"+pid, "", map[string]any{"min_level": "error"})
-	before = len(e.sender.sent)
+	before = len(e.sender.all())
 	e.do("POST", "/api/v1/events", key, map[string]string{"title": "just info"})
 	e.do("POST", "/api/v1/test", "", nil) // success < error
 	time.Sleep(100 * time.Millisecond)
-	if len(e.sender.sent) != before {
-		t.Errorf("min_level ignored: %d new sends", len(e.sender.sent)-before)
+	if len(e.sender.all()) != before {
+		t.Errorf("min_level ignored: %d new sends", len(e.sender.all())-before)
 	}
 
 	// Status page reflects last push.
@@ -619,6 +658,82 @@ func TestDeliveryFanOut(t *testing.T) {
 	}
 	if r.body["apns"].(map[string]any)["configured"] != false {
 		t.Errorf("apns should report unconfigured in tests: %s", r.raw)
+	}
+}
+
+func TestWebPushSubscriptionFanOutAndExpiry(t *testing.T) {
+	e := newEnv(t)
+	e.createProject("Uini")
+	endpoint := "https://push.example.test/subscription"
+	input := map[string]any{
+		"endpoint": endpoint,
+		"keys": map[string]string{
+			"p256dh": "BNNL5ZaTfK81qhXOx23-wewhigUeFb632jN6LvRWCFH1ubQr77FE_9qV1FuojuRmHP42zmf34rXgW80OvUVDgTk",
+			"auth":   "zqbxT6JKstKSY9JKibZLSQ",
+		},
+		"name": "iPhone Home Screen",
+	}
+	if r := e.do("GET", "/api/v1/web-push/config", "", nil); r.status != 200 || len(r.body["public_key"].(string)) != 87 {
+		t.Fatalf("config: %d %s", r.status, r.raw)
+	}
+	if r := e.do("POST", "/api/v1/web-push/subscriptions", "", map[string]any{"endpoint": "http://not-secure", "keys": input["keys"]}); r.status != 422 {
+		t.Fatalf("insecure endpoint: %d %s", r.status, r.raw)
+	}
+	r := e.do("POST", "/api/v1/web-push/subscriptions", "", input)
+	if r.status != 201 || r.body["name"] != "iPhone Home Screen" {
+		t.Fatalf("subscribe: %d %s", r.status, r.raw)
+	}
+	if strings.Contains(string(r.raw), endpoint) || strings.Contains(string(r.raw), "p256dh") {
+		t.Fatalf("subscription secrets leaked: %s", r.raw)
+	}
+
+	id := r.body["id"].(string)
+	r = e.do("GET", "/api/v1/web-push/subscriptions", "", nil)
+	if r.status != 200 || len(r.body["subscriptions"].([]any)) != 1 || strings.Contains(string(r.raw), endpoint) {
+		t.Fatalf("list: %d %s", r.status, r.raw)
+	}
+	if r := e.do("DELETE", "/api/v1/web-push/subscriptions/"+id, "", nil); r.status != 204 {
+		t.Fatalf("remove: %d %s", r.status, r.raw)
+	}
+	if r := e.do("POST", "/api/v1/test", "", nil); len(r.body["deliveries"].([]any)) != 0 || len(e.webSender.sent) != 0 {
+		t.Fatalf("a removed browser still received a push: %s", r.raw)
+	}
+	e.do("POST", "/api/v1/web-push/subscriptions", "", input)
+
+	r = e.do("POST", "/api/v1/test", "", nil)
+	if r.status != 201 {
+		t.Fatalf("test delivery: %d %s", r.status, r.raw)
+	}
+	deliveries := r.body["deliveries"].([]any)
+	if len(deliveries) != 1 || deliveries[0].(map[string]any)["transport"] != "web_push" || deliveries[0].(map[string]any)["status"] != "sent" {
+		t.Fatalf("deliveries: %s", r.raw)
+	}
+	if len(e.webSender.sent) != 1 || e.webSender.sent[0].n.URL == "" || e.webSender.sent[0].n.EventID == "" {
+		t.Fatalf("web notification = %+v", e.webSender.sent)
+	}
+	eventID := r.body["event"].(map[string]any)["id"].(string)
+	if r := e.do("GET", "/api/v1/events/"+eventID+"/deliveries", "", nil); len(r.body["deliveries"].([]any)) != 1 {
+		t.Fatalf("recorded deliveries: %s", r.raw)
+	}
+	if r := e.do("GET", "/api/v1/status", "", nil); r.body["web_push"].(map[string]any)["subscriptions"] != float64(1) {
+		t.Fatalf("status: %s", r.raw)
+	}
+
+	e.webSender.err = fmt.Errorf("gone: %w", webpush.ErrSubscriptionExpired)
+	r = e.do("POST", "/api/v1/test", "", nil)
+	if r.status != 201 || r.body["deliveries"].([]any)[0].(map[string]any)["status"] != "failed" {
+		t.Fatalf("expired delivery: %d %s", r.status, r.raw)
+	}
+	if count, err := e.server.WebPush.Count(context.Background()); err != nil || count != 0 {
+		t.Fatalf("subscriptions after expiry = %d, err = %v", count, err)
+	}
+	expiredEventID := r.body["event"].(map[string]any)["id"].(string)
+	if r := e.do("GET", "/api/v1/events/"+expiredEventID+"/deliveries", "", nil); len(r.body["deliveries"].([]any)) != 1 {
+		t.Fatalf("expired delivery history: %s", r.raw)
+	}
+
+	if r := e.do("DELETE", "/api/v1/web-push/subscriptions", "", map[string]string{"endpoint": endpoint}); r.status != 204 {
+		t.Fatalf("idempotent unsubscribe: %d %s", r.status, r.raw)
 	}
 }
 
@@ -644,7 +759,7 @@ func TestTestNotificationWithoutAPNsOrProject(t *testing.T) {
 	if r := e.do("POST", "/api/v1/test", "", nil); r.status != 422 {
 		t.Errorf("no project: %d %s", r.status, r.raw)
 	}
-	e.server.Dispatcher = delivery.New(e.server.DB, e.server.Devices, nil, e.server.Log)
+	e.server.Dispatcher = delivery.New(e.server.DB, e.server.Devices, nil, e.server.WebPush, e.webSender, e.server.Log)
 	e.createProject("Uini")
 	_, c := e.pairDevice("phone")
 	e.do("POST", "/api/v1/devices", c, map[string]string{"device_token": "t"})
@@ -726,6 +841,14 @@ func TestAdminAuth(t *testing.T) {
 	if r := e.do("GET", "/api/v1/events", "", nil); r.status != 401 {
 		t.Errorf("events without login: %d", r.status)
 	}
+	if r := e.do("GET", "/api/v1/web-push/config", "", nil); r.status != 401 {
+		t.Errorf("web push config without login: %d", r.status)
+	}
+	for _, c := range [][2]string{{"GET", ""}, {"POST", ""}, {"DELETE", ""}, {"DELETE", "/wps_x"}} {
+		if r := e.do(c[0], "/api/v1/web-push/subscriptions"+c[1], "", nil); r.status != 401 {
+			t.Errorf("%s web push subscriptions%s without login: %d", c[0], c[1], r.status)
+		}
+	}
 	if r := e.do("GET", "/health", "", nil); r.status != 200 {
 		t.Errorf("health must stay open: %d", r.status)
 	}
@@ -784,6 +907,9 @@ func TestAdminAuth(t *testing.T) {
 	}
 	if r := withCookie("GET", "/api/v1/status", nil); r.body["admin_auth"] != true {
 		t.Errorf("status should report admin_auth: %s", r.raw)
+	}
+	if r := withCookie("GET", "/api/v1/web-push/config", nil); r.status != 200 {
+		t.Errorf("web push config with session: %d %s", r.status, r.raw)
 	}
 
 	// HTTP Basic also works (for scripts).
@@ -859,7 +985,7 @@ func TestSilences(t *testing.T) {
 		t.Errorf("list: %s", r.raw)
 	}
 
-	sent := func() int { return len(e.sender.sent) }
+	sent := func() int { return len(e.sender.all()) }
 	wait := func(n int) {
 		deadline := time.Now().Add(2 * time.Second)
 		for sent() < n && time.Now().Before(deadline) {
@@ -1006,13 +1132,13 @@ func TestEventActions(t *testing.T) {
 
 	// The push carries the actions and asks for the actions category.
 	deadline := time.Now().Add(3 * time.Second)
-	for len(e.sender.sent) < 1 && time.Now().Before(deadline) {
+	for len(e.sender.all()) < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(e.sender.sent) < 1 {
+	if len(e.sender.all()) < 1 {
 		t.Fatal("no push sent")
 	}
-	n := e.sender.sent[0].n
+	n := e.sender.all()[0].n
 	if len(n.Actions) != 2 || n.Actions[0].Label != "Open in Stripe" {
 		t.Errorf("push actions = %+v", n.Actions)
 	}
@@ -1197,6 +1323,14 @@ func TestMCPEndpointAuth(t *testing.T) {
 	_, projKey := e.createProject("Uini")
 	_, devCred := e.pairDevice("phone")
 	e.do("POST", "/api/v1/events", projKey, map[string]string{"title": "hello"})
+	// Off until switched on in Settings, even for a valid credential.
+	if r := e.mcpCall(devCred, "list_projects", nil); r.status != 404 || r.body["error"] != "mcp_disabled" {
+		t.Errorf("default must be off: %d %s", r.status, r.raw)
+	}
+	if r := e.do("GET", "/api/v1/settings", "", nil); r.body["mcp_enabled"] != false {
+		t.Errorf("settings default: %s", r.raw)
+	}
+	e.do("PATCH", "/api/v1/settings", "", map[string]any{"mcp_enabled": true})
 	// Lock the server down: admin login required, MCP token configured.
 	e.server.Config.MCPToken = "boop_mcp_test_token_1234"
 	e.server.Admin = auth.NewAdmin("admin", "correct horse battery")
@@ -1251,7 +1385,7 @@ func TestMCPEndpointAuth(t *testing.T) {
 	// The Settings switch turns the endpoint off entirely (even with a valid credential).
 	r = e.do("GET", "/api/v1/settings", "", nil)
 	if r.body["mcp_enabled"] != true || r.body["mcp_token_set"] != false {
-		t.Errorf("settings default: %s", r.raw)
+		t.Errorf("settings after enabling: %s", r.raw)
 	}
 	if r := e.do("PATCH", "/api/v1/settings", "", map[string]any{"mcp_enabled": false}); r.status != 200 || r.body["mcp_enabled"] != false {
 		t.Fatalf("disable: %d %s", r.status, r.raw)
@@ -1266,5 +1400,39 @@ func TestMCPEndpointAuth(t *testing.T) {
 	e.server.Config.MCPToken = "boop_mcp_test_token_1234"
 	if r := e.do("GET", "/api/v1/settings", "", nil); r.body["mcp_token_set"] != true || strings.Contains(string(r.raw), "boop_mcp_test_token_1234") {
 		t.Errorf("token flag must be reported without the token: %s", r.raw)
+	}
+}
+
+// The server can stop after storing an event but before checking silence rules.
+func TestRecoverPushesAppliesSilences(t *testing.T) {
+	e := newEnv(t)
+	pid, _ := e.createProject("Uini")
+	_, c := e.pairDevice("phone")
+	e.do("POST", "/api/v1/devices", c, map[string]string{"device_token": "t1"})
+	e.do("POST", "/api/v1/silences", "", map[string]string{"field": "title", "value": "noisy"})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, title := range []string{"noisy", "important"} {
+		if _, err := e.server.Events.CreateQueued(ctx, pid, events.Input{Title: title}, e.server.redactor(ctx)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.server.RecoverPushes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.server.Dispatcher.Start(ctx)
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := e.server.DB.QueryRow(`SELECT COUNT(*) FROM push_outbox`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	cancel()
+	e.server.Dispatcher.Wait()
+	if len(e.sender.all()) != 1 || e.sender.all()[0].n.Body != "important" {
+		t.Errorf("sent = %+v", e.sender.all())
 	}
 }

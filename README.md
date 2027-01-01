@@ -44,10 +44,17 @@ Your apps POST events with a project API key. The Go server redacts and stores t
 
 ```bash
 git clone https://github.com/chrisgreg/boop && cd boop
-cp .env.example .env          # optional: BOOP_BASE_URL and APNS_* values
+cp .env.example .env          # set BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD; BOOP_BASE_URL and APNS_* are optional
 mkdir -p data && chown 1000:1000 data   # Linux hosts only; the container runs as uid 1000
 docker compose up -d --build
 open http://localhost:8080
+```
+
+The port is published on `127.0.0.1` only. To reach it from your phone over Tailscale (tailnet only, HTTPS):
+
+```bash
+tailscale serve status                    # check what is already served; reusing a port replaces it
+tailscale serve --bg --https=8443 8080    # then set BOOP_BASE_URL=https://<machine>.<tailnet>.ts.net:8443
 ```
 
 The first visit opens a setup wizard: server check, APNs, pairing, first project, test notification. APNs credentials are optional; without them events are stored and shown in the UI but pushes are skipped, and the settings page says so.
@@ -60,7 +67,8 @@ Every [release](https://github.com/chrisgreg/boop/releases) ships a static, depe
 
 ```bash
 tar xzf boop_*_linux_amd64.tar.gz && cd boop_*_linux_amd64
-BOOP_DATABASE_PATH=./boop.db ./boop     # listens on :8080
+BOOP_ADMIN_USER=me BOOP_ADMIN_PASSWORD="$(openssl rand -base64 24 | tee admin-password.txt)" \
+  BOOP_DATABASE_PATH=./boop.db ./boop     # listens on 127.0.0.1:8080
 ```
 
 Configuration is the same set of environment variables as Docker (see [Configuration](#configuration)). `BOOP_DATABASE_PATH` defaults to `/data/boop.db`, so set it to somewhere writable.
@@ -245,13 +253,13 @@ All endpoints are under `/api/v1` (except the Sentry envelope endpoint). Errors 
 | DELETE | `/api/v1/silences/:id` | admin | Remove a rule (already-silenced events keep their flag) |
 | POST | `/api/v1/events/:id/unsilence` | admin | Clear the flag and push the event now |
 | POST | `/api/v1/test` | admin | Create a test event and push it |
-| POST | `/mcp` | MCP token, device, or admin | Read-only [MCP](#mcp-for-ai-agents) endpoint (Streamable HTTP); `404 mcp_disabled` when switched off in Settings |
+| POST | `/mcp` | MCP token, device, or admin | Read-only [MCP](#mcp-for-ai-agents) endpoint (Streamable HTTP); off by default (`404 mcp_disabled`) until enabled in Settings |
 
 Event fields on `POST /api/v1/events`: `title` (required), `body`, `level`, `source`, `type`, `external_id`, `fingerprint`, `occurred_at`, `data`, `actions` — see [`integration-llms.md`](integration-llms.md) for limits.
 
 Credentials: project keys (`boop_proj_...`) can only create events; device credentials (`boop_dev_...`) can only read events and manage their own device. Only SHA-256 hashes are stored.
 
-**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 30 days and live in memory, so a restart signs everyone out. Leave both unset and everything is open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights.
+**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 30 days and live in memory, so a restart signs everyone out. Boop refuses to start without them unless you set `BOOP_ALLOW_NO_AUTH=true`, which leaves everything open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights.
 
 ## MCP (for AI agents)
 
@@ -259,7 +267,7 @@ Boop speaks the [Model Context Protocol](https://modelcontextprotocol.io) at `/m
 
 Tools: `list_projects`, `list_events` (filters, time window, `grouped`), `search_events`, `get_event` (full payload), `get_event_group` (every occurrence of a fingerprint).
 
-Set `BOOP_MCP_TOKEN` (16+ characters) and use it as a bearer token. A device credential works too, and so does the admin login; with admin auth off and no token the endpoint is open, like the rest of the read API. Project keys are refused. **Settings → MCP** has a switch that turns the endpoint off entirely.
+The endpoint is **off by default**; turn it on under **Settings → MCP**. Set `BOOP_MCP_TOKEN` (16+ characters) and use it as a bearer token. A device credential works too, and so does the admin login; with admin auth off and no token the endpoint is open, like the rest of the read API. Project keys are refused.
 
 ```bash
 claude mcp add --transport http boop https://boop.example.com/mcp --header "Authorization: Bearer $BOOP_MCP_TOKEN"
@@ -271,14 +279,17 @@ Any client that supports Streamable HTTP with a custom header can connect the sa
 
 | Variable | Default | Notes |
 | --- | --- | --- |
+| `BOOP_HOST` | `127.0.0.1` | Interface to listen on. The Docker image sets `0.0.0.0` inside the container; the port mapping decides what the host exposes |
 | `BOOP_PORT` | `8080` | |
 | `BOOP_BASE_URL` | request origin | Public URL your phone can reach; used in the pairing QR |
 | `BOOP_DATABASE_PATH` | `/data/boop.db` | WAL mode, migrations applied on start |
 | `BOOP_RETENTION_DAYS` | `90` | Days of history to keep; `0` = forever. When set it overrides the value saved in the web UI on every start; leave unset to manage it from Settings |
 | `BOOP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `BOOP_ADMIN_USER` | | Web UI / admin API username; set together with the password |
-| `BOOP_ADMIN_PASSWORD` | | 8+ characters. Unset = no login |
+| `BOOP_ADMIN_PASSWORD` | | Required, 8+ characters; the old example value is refused |
+| `BOOP_ALLOW_NO_AUTH` | `false` | `true` lets Boop start with no login |
 | `BOOP_MCP_TOKEN` | | Bearer token for the read-only [MCP endpoint](#mcp-for-ai-agents); 16+ characters |
+| `BOOP_WEB_PUSH_CONTACT` | neutral placeholder | `https` URL or email address given to push services as the sender contact. The default keeps your hostname private |
 | `APNS_TEAM_ID` | | Apple Developer team id |
 | `APNS_KEY_ID` | | Id of the APNs auth key |
 | `APNS_BUNDLE_ID` | | Bundle id of your Boop iOS build |
@@ -295,6 +306,28 @@ Any client that supports Streamable HTTP with a custom header can connect the sa
 5. Restart: `docker compose up -d`. Settings should show APNs as configured.
 6. Build the iOS app (`open ios/Boop.xcodeproj`, set your team and the same bundle id — see [ios/README.md](ios/README.md)), install it on your phone, open Devices → Pair iPhone, and scan the QR.
 7. Settings → Send test notification.
+
+## Web Push on iPhone
+
+Needs no Apple Developer account. Boop must be able to reach `web.push.apple.com`; Apple never connects to Boop.
+
+1. Serve Boop over HTTPS at an address your phone can open. A private one works, such as `tailscale serve --bg --https=8443 8080` with Tailscale on the phone.
+2. Open that address in Safari on iOS 16.4 or newer and sign in.
+3. Choose **Share → Add to Home Screen**.
+4. Open Boop from its Home Screen icon and select **Enable notifications** in Settings.
+5. Send a test notification. iOS presents it on the Lock Screen and in Notification Center according to the device's Focus settings.
+
+Boop generates its VAPID keypair once and stores it in SQLite. Restarts keep existing subscriptions valid; restoring the database restores the same push identity. An expired browser subscription is removed automatically after a push service returns HTTP 404 or 410.
+
+iOS Home Screen apps keep storage separate from Safari. If admin authentication is enabled, sign in again after opening the installed Home Screen app.
+
+**Lost phone:** Devices → Web Push devices → Remove stops alerts to it. Also change `BOOP_ADMIN_PASSWORD` and restart if the phone was signed in.
+
+**What the push service sees:** the alert text is encrypted for your phone and padded to a fixed size. Apple (or Google, for Chrome) can see the phone's push address, the time, an event id, your server's public IP address and `BOOP_WEB_PUSH_CONTACT`. Alerts wait up to 24 hours for a phone that is offline.
+
+## Delivery
+
+An accepted event (`201`) is on disk together with a note that it still has to be pushed. Restarting Boop resumes unsent alerts. If a push service or the network is down, Boop retries after 5 seconds, backing off to every 5 minutes, and gives up after 24 hours; the event stays in the inbox either way. **Send test notification** and unsilencing push once and report the result instead of retrying.
 
 ## Deploying with Dokploy (or any compose host)
 
@@ -334,7 +367,7 @@ Values under these keys are replaced with `[REDACTED]` anywhere in `data` before
 ## Development
 
 ```bash
-cd server && BOOP_DATABASE_PATH=./data/boop.db go run ./cmd/boop   # API on :8080
+cd server && BOOP_ALLOW_NO_AUTH=true BOOP_DATABASE_PATH=./data/boop.db go run ./cmd/boop   # API on 127.0.0.1:8080
 cd server/web && npm install && npm run dev                         # UI on :5173, proxies /api
 make test                                                           # Go + web tests
 make build                                                          # bin/boop with the UI embedded

@@ -5,7 +5,17 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 ## [Unreleased]
 
 ### Added
+- **Web Push.** Install the web UI on an iPhone Home Screen (iOS 16.4+) or use a desktop browser to get notifications without an Apple Developer account. Alert text is end-to-end encrypted to the browser. Devices lists subscribed browsers and can remove them. Based on [chrisgreg/boop#2](https://github.com/chrisgreg/boop/pull/2), with these changes: a neutral sender contact (`BOOP_WEB_PUSH_CONTACT`) in place of the server's hostname, high urgency for every alert, 24-hour retention for offline phones, one retry, and no push addresses in logs. Phones show an **Enable notifications** banner until they are set up, including during the setup wizard.
 - **Dark mode.** The web UI follows the device's light/dark setting, including while it is open. Light mode is unchanged.
+
+### Fixed
+- **Alerts survive restarts and outages.** Events waiting to be pushed were held in memory and lost when Boop stopped, and a push that failed twice was dropped. They are now saved with the event, resumed on start, and retried for up to 24 hours (at most 5 minutes apart). Devices that already received an alert are skipped. An alert can repeat only if Boop is killed after a push service accepts it and before that is recorded; the repeat carries the same id, so it normally replaces the first.
+
+### Security
+- **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.
+- **Admin login required.** Boop refuses to start without `BOOP_ADMIN_USER`/`BOOP_ADMIN_PASSWORD` (opt out with `BOOP_ALLOW_NO_AUTH=true`) and refuses the password that used to ship in `.env.example`.
+- **No third-party requests from the web UI.** Figtree is bundled instead of loaded from Google Fonts.
+- **MCP endpoint off by default.** Enable it under Settings → MCP. Installs that never touched the switch must turn it on.
 
 ## [1.3.0] — 2026-08-30
 

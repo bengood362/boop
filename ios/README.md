@@ -29,7 +29,7 @@ The project file is generated from `project.yml` with [XcodeGen](https://github.
 3. Allow notifications when asked. The app registers with APNs and sends the token to your server; the device then shows as "Registered" in the web UI.
 4. **Settings → Send test notification** in the web UI should now reach your phone.
 
-The server address in the pairing code comes from `BOOP_BASE_URL`. It must be reachable from the phone (HTTPS in production). For local development, `http://<your-mac-ip>:8080` works: `Info.plist` allows plain-HTTP local networking.
+The server address in the pairing code comes from `BOOP_BASE_URL`. It must be reachable from the phone (HTTPS in production). For local development, `http://<your-mac-ip>:8080` works if the server is started with `BOOP_HOST=0.0.0.0`: `Info.plist` allows plain-HTTP local networking.
 
 ## What it does
 

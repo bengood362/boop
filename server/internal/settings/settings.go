@@ -16,7 +16,7 @@ const (
 	KeyRetentionDays  = "retention_days"
 	KeySetupCompleted = "setup_completed"
 	KeyRedactKeys     = "redact_keys" // comma-separated, added to the built-in list
-	KeyMCPEnabled     = "mcp_enabled" // "false" turns the /mcp endpoint off; unset = on
+	KeyMCPEnabled     = "mcp_enabled" // "true" turns the /mcp endpoint on; unset = off
 )
 
 // Store reads and writes settings.

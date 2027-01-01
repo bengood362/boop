@@ -3,6 +3,7 @@
   import { router, link } from './lib/router.svelte'
   import Tabs from './lib/ui/Tabs.svelte'
   import StatusDot from './lib/ui/StatusDot.svelte'
+  import WebPushControl from './lib/ui/WebPushControl.svelte'
   import Inbox from './pages/Inbox.svelte'
   import EventDetail from './pages/EventDetail.svelte'
   import Group from './pages/Group.svelte'
@@ -15,6 +16,7 @@
 
   let setupCompleted = $state<boolean | null>(null)
   let apnsConfigured = $state<boolean | null>(null)
+  let webPushSubscriptions = $state(0)
   let unreachable = $state(false)
   let authRequired = $state(false)
   let needsLogin = $state(false)
@@ -33,6 +35,7 @@
       const s = await api.status()
       setupCompleted = s.setup_completed
       apnsConfigured = s.apns.configured
+      webPushSubscriptions = s.web_push.subscriptions
       unreachable = false
       if (!s.setup_completed && router.route.name !== 'setup') router.navigate('/setup', true)
     } catch {
@@ -71,16 +74,24 @@
         <StatusDot tone="bad">Server unreachable</StatusDot>
       {:else if needsLogin}
         <span></span>
-      {:else if apnsConfigured === false}
+      {:else if apnsConfigured === false && webPushSubscriptions === 0}
         <a href="/settings" onclick={link} class="plain"><StatusDot tone="warn">APNs not configured</StatusDot></a>
       {:else if apnsConfigured}
         <StatusDot tone="ok">Push ready</StatusDot>
+      {/if}
+      {#if !unreachable && !needsLogin && webPushSubscriptions > 0}
+        <a href="/settings" onclick={link} class="plain"><StatusDot tone="ok">Web Push ready</StatusDot></a>
       {/if}
       {#if authRequired && !needsLogin}
         <button type="button" class="signout" onclick={signOut}>Sign out</button>
       {/if}
     </div>
   </header>
+
+  <!-- Settings has its own full control. -->
+  {#if setupCompleted !== null && !needsLogin && route.name !== 'settings'}
+    <WebPushControl prompt onchange={boot} />
+  {/if}
 
   {#if needsLogin}
     <Login onsuccess={boot} />

@@ -26,6 +26,7 @@ COPY --from=build /boop /usr/local/bin/boop
 USER boop
 VOLUME ["/data"]
 EXPOSE 8080
-ENV BOOP_PORT=8080 BOOP_DATABASE_PATH=/data/boop.db
+# Listen on the container interface; what the host exposes is decided by the port mapping.
+ENV BOOP_HOST=0.0.0.0 BOOP_PORT=8080 BOOP_DATABASE_PATH=/data/boop.db
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/health || exit 1
 ENTRYPOINT ["boop"]

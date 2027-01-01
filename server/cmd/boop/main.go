@@ -27,6 +27,7 @@ import (
 	"github.com/chrisgreg/boop/server/internal/settings"
 	"github.com/chrisgreg/boop/server/internal/silences"
 	"github.com/chrisgreg/boop/server/internal/web"
+	"github.com/chrisgreg/boop/server/internal/webpush"
 )
 
 func main() {
@@ -63,6 +64,11 @@ func run() error {
 	}
 
 	devStore := devices.New(db)
+	webPushStore := webpush.NewStore(db)
+	webPushClient, err := webpush.NewClient(ctx, webPushStore, cfg.WebPushContact)
+	if err != nil {
+		return fmt.Errorf("initialize Web Push: %w", err)
+	}
 	var sender delivery.Sender
 	var client *apns.Client
 	apnsErr := ""
@@ -79,8 +85,7 @@ func run() error {
 		apnsErr = "missing " + join(cfg.APNS.Missing())
 		log.Warn("apns.not_configured", "missing", cfg.APNS.Missing())
 	}
-	dispatcher := delivery.New(db, devStore, sender, log)
-	dispatcher.Start(ctx)
+	dispatcher := delivery.New(db, devStore, sender, webPushStore, webPushClient, log)
 
 	admin := auth.NewAdmin(cfg.AdminUser, cfg.AdminPassword)
 	if admin.Enabled() {
@@ -93,13 +98,19 @@ func run() error {
 	srv := &api.Server{
 		Config: cfg, DB: db, Log: log, Settings: st,
 		Projects: projects.New(db), Devices: devStore, Pairing: pairing.New(db, devStore), Events: evStore, Silences: silences.New(db),
+		WebPush: webPushStore, WebPushClient: webPushClient,
 		Dispatcher: dispatcher, APNS: client, APNSError: apnsErr, Admin: admin, StartedAt: time.Now(), Web: web.Handler(),
 	}
+
+	if err := srv.RecoverPushes(ctx); err != nil {
+		return fmt.Errorf("recover pending pushes: %w", err)
+	}
+	dispatcher.Start(ctx)
 
 	go retentionLoop(ctx, log, st, evStore, srv.Pairing, cfg.RetentionDays)
 
 	httpServer := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.Port)),
+		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -108,7 +119,7 @@ func run() error {
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.ListenAndServe() }()
-	log.Info("server.started", "port", cfg.Port, "database", cfg.DatabasePath, "version", api.Version)
+	log.Info("server.started", "host", cfg.Host, "port", cfg.Port, "database", cfg.DatabasePath, "version", api.Version)
 
 	select {
 	case err := <-errCh:
