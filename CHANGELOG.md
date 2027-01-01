@@ -10,6 +10,7 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 - **Dismiss to an archive.** Dismiss events from the inbox or an event's page; a grouped row goes with every occurrence counted in it, and later ones show up as a fresh row. Dismissed events are kept under **Archive** in the inbox, can be put back, and follow the same retention as the rest. Web UI only: the iOS app lists dismissed events with the others. Dismissing stops a push that is still being retried. `POST /api/v1/events/:id/archive` and `/unarchive`, an `archived` field and filter on `GET /api/v1/events` (without the filter, both are returned) and on the MCP `list_events` tool. Migration `0006_event_archive.sql` adds a column and an index.
 
 ### Changed
+- **No pinch zoom.** The web UI stays at one size on phones and tablets: pinching, double-tapping and tapping a text box do not zoom. Browser zoom on a computer still works.
 - **Admin logins last 7 days and renew with use.** They were a fixed 30 days. Changing `BOOP_ADMIN_USER` or `BOOP_ADMIN_PASSWORD` still signs everyone out when Boop starts with the new value; a restart alone no longer does.
 
 ### Fixed

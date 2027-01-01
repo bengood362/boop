@@ -132,6 +132,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* Scroll only, no pinch or double-tap zoom. Safari ignores the viewport tag for pinches.
+   Set on every element because WebKit resets touch-action inside scrolling boxes. */
+* { touch-action: pan-x pan-y; }
 html, body { margin: 0; padding: 0; }
 body {
   background: var(--up-bg);
