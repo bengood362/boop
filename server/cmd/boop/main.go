@@ -87,7 +87,10 @@ func run() error {
 	}
 	dispatcher := delivery.New(db, devStore, sender, webPushStore, webPushClient, log)
 
-	admin := auth.NewAdmin(cfg.AdminUser, cfg.AdminPassword)
+	admin, err := auth.NewAdmin(ctx, db, log, cfg.AdminUser, cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
 	if admin.Enabled() {
 		log.Info("auth.enabled", "user", cfg.AdminUser)
 	} else {
@@ -107,7 +110,7 @@ func run() error {
 	}
 	dispatcher.Start(ctx)
 
-	go retentionLoop(ctx, log, st, evStore, srv.Pairing, cfg.RetentionDays)
+	go retentionLoop(ctx, log, st, evStore, srv.Pairing, admin, cfg.RetentionDays)
 
 	httpServer := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
@@ -137,9 +140,12 @@ func run() error {
 	return nil
 }
 
-// retentionLoop prunes old events once at start and then hourly.
-func retentionLoop(ctx context.Context, log *slog.Logger, st *settings.Store, ev *events.Store, pr *pairing.Store, def int) {
+// retentionLoop prunes old events and expired logins once at start and then hourly.
+func retentionLoop(ctx context.Context, log *slog.Logger, st *settings.Store, ev *events.Store, pr *pairing.Store, admin *auth.Admin, def int) {
 	run := func() {
+		if err := admin.Cleanup(ctx); err != nil {
+			log.Error("auth.cleanup_failed", "error", err.Error())
+		}
 		days, err := st.GetInt(ctx, settings.KeyRetentionDays, def)
 		if err != nil {
 			log.Error("retention.failed", "error", err.Error())

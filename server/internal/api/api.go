@@ -197,8 +197,7 @@ func (s *Server) readerAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cred := auth.Bearer(r)
 		if cred == "" {
-			if !s.Admin.Authorized(r) {
-				writeError(w, http.StatusUnauthorized, "login_required", "sign in to the Boop web UI")
+			if !s.requireAdmin(w, r, "login_required", "sign in to the Boop web UI") {
 				return
 			}
 			next(w, r)
@@ -229,8 +228,7 @@ func (s *Server) mcpAuth(next http.Handler) http.Handler {
 		cred := auth.Bearer(r)
 		switch {
 		case cred == "":
-			if !s.Admin.Authorized(r) {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "an MCP token (BOOP_MCP_TOKEN) or device credential is required: Authorization: Bearer ...")
+			if !s.requireAdmin(w, r, "unauthorized", "an MCP token (BOOP_MCP_TOKEN) or device credential is required: Authorization: Bearer ...") {
 				return
 			}
 		case s.Config.MCPToken != "" && auth.Equal(auth.Hash(cred), auth.Hash(s.Config.MCPToken)):
@@ -258,8 +256,7 @@ func (s *Server) adminAuth(next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden", "project and device credentials cannot perform administrative actions")
 			return
 		}
-		if !s.Admin.Authorized(r) {
-			writeError(w, http.StatusUnauthorized, "login_required", "sign in to the Boop web UI")
+		if !s.requireAdmin(w, r, "login_required", "sign in to the Boop web UI") {
 			return
 		}
 		next(w, r)
@@ -268,8 +265,28 @@ func (s *Server) adminAuth(next http.HandlerFunc) http.Handler {
 
 // ---- admin session ----
 
+// requireAdmin reports whether r is signed in as the admin. Otherwise it has
+// already written the response: 401 with code, or 500 if the check itself
+// failed, so the web UI does not mistake a database error for a sign-out.
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, code, message string) bool {
+	ok, err := s.Admin.Authorized(w, r)
+	if err != nil {
+		s.fail(w, err)
+		return false
+	}
+	if !ok {
+		writeError(w, http.StatusUnauthorized, code, message)
+	}
+	return ok
+}
+
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"auth_required": s.Admin.Enabled(), "authenticated": s.Admin.Authorized(r)})
+	ok, err := s.Admin.Authorized(w, r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"auth_required": s.Admin.Enabled(), "authenticated": ok})
 }
 
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +301,11 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	tok, ok := s.Admin.Login(in.Username, in.Password)
+	tok, ok, err := s.Admin.Login(r.Context(), in.Username, in.Password)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	if !ok {
 		// Slow down guessing a little; there is one account and no lockout.
 		time.Sleep(400 * time.Millisecond)
@@ -298,10 +319,13 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(auth.SessionCookie); err == nil {
-		s.Admin.Logout(c.Value)
-	}
 	s.Admin.ClearCookie(w, r)
+	if c, err := r.Cookie(auth.SessionCookie); err == nil {
+		if err := s.Admin.Logout(r.Context(), c.Value); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -310,8 +334,7 @@ func (s *Server) deviceOrAdmin(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cred := auth.Bearer(r)
 		if cred == "" {
-			if !s.Admin.Authorized(r) {
-				writeError(w, http.StatusUnauthorized, "login_required", "sign in to the Boop web UI")
+			if !s.requireAdmin(w, r, "login_required", "sign in to the Boop web UI") {
 				return
 			}
 			next(w, r)

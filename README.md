@@ -261,7 +261,7 @@ Event fields on `POST /api/v1/events`: `title` (required), `body`, `level`, `sou
 
 Credentials: project keys (`boop_proj_...`) can only create events; device credentials (`boop_dev_...`) can only read events and manage their own device. Only SHA-256 hashes are stored.
 
-**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 30 days and live in memory, so a restart signs everyone out. Boop refuses to start without them unless you set `BOOP_ALLOW_NO_AUTH=true`, which leaves everything open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights.
+**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 7 days and renew while you use Boop, at most once a day. They are saved in SQLite (as hashes), so a restart keeps you signed in. Changing either value and recreating the container (`docker compose up -d`) signs everyone out, for example after losing a phone; `docker compose restart` does not reload `.env`. Boop refuses to start without them unless you set `BOOP_ALLOW_NO_AUTH=true`, which leaves everything open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights.
 
 ## MCP (for AI agents)
 
