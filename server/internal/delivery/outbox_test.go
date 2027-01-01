@@ -237,6 +237,58 @@ func TestUndecidedEventsWaitForSilenceRules(t *testing.T) {
 	r.want()
 }
 
+func TestDismissedAlertIsNotPushed(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "a")
+	r.phones.set("a", down)
+	waiting, kept := r.store("dismissed"), r.store("kept")
+	for _, id := range []string{waiting, kept} {
+		r.d.Enqueue(ctx, id)
+		if err := r.d.attempt(ctx, id, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	undecided := r.store("dismissed before silence rules ran")
+	for _, id := range []string{waiting, undecided} {
+		if _, err := events.New(r.db).Archive(ctx, id, events.Filter{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.d.Enqueue(ctx, undecided)
+	if r.queued() != 1 {
+		t.Errorf("queue holds %d alerts, want only the one still in the inbox", r.queued())
+	}
+	r.phones.set("a", nil)
+	r.kill()
+	r.boot()
+	r.start()
+	r.waitQueue(0)
+	r.want("a:P · kept")
+	if e, err := events.New(r.db).Get(ctx, waiting); err != nil || !e.Archived {
+		t.Errorf("after a restart: archived=%v err=%v", e.Archived, err)
+	}
+}
+
+// The worker has picked the alert but not read it yet when it is dismissed and
+// put back.
+func TestAlertPutBackIsNotPushed(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "a")
+	id := r.store("x")
+	r.d.Enqueue(ctx, id)
+	ev := events.New(r.db)
+	if _, err := ev.Archive(ctx, id, events.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := ev.Unarchive(ctx, id, events.Filter{}); err != nil || e.Archived {
+		t.Fatalf("archived=%v err=%v", e.Archived, err)
+	}
+	if err := r.d.attempt(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	r.want()
+}
+
 func TestNewPhoneDoesNotReceiveOldAlerts(t *testing.T) {
 	r := newRig(t, "a")
 	r.d.Enqueue(context.Background(), r.store("x"))

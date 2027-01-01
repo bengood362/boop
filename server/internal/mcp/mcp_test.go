@@ -23,6 +23,7 @@ type fixture struct {
 	uini    projects.Project
 	infra   projects.Project
 	ids     []string
+	events  *events.Store
 }
 
 func setup(t *testing.T) *fixture {
@@ -41,7 +42,7 @@ func setup(t *testing.T) *fixture {
 	}
 	infra, _, _ := ps.Create(ctx, projects.Input{Name: name("Infra")})
 	r := redact.New()
-	f := &fixture{t: t, uini: uini, infra: infra}
+	f := &fixture{t: t, uini: uini, infra: infra, events: es}
 	post := func(p projects.Project, in events.Input) {
 		e, err := es.Create(ctx, p.ID, in, r)
 		if err != nil {
@@ -152,6 +153,17 @@ func TestListEventsFiltersAndGrouping(t *testing.T) {
 	f.call("list_events", map[string]any{"limit": 2, "before": out.NextCursor}, &out)
 	if len(out.Events) != 2 || out.Events[0].Title != "KeyError" {
 		t.Errorf("page 2: %+v", out.Events)
+	}
+	if _, err := f.events.Archive(context.Background(), f.ids[3], events.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	f.call("list_events", nil, &out)
+	if len(out.Events) != 5 || out.Events[0].Archived || !out.Events[1].Archived {
+		t.Errorf("dismissed events are listed and marked: %+v", out.Events)
+	}
+	f.call("list_events", map[string]any{"archived": true}, &out)
+	if len(out.Events) != 1 || out.Events[0].Title != "Deploy complete" {
+		t.Errorf("archived only: %+v", out.Events)
 	}
 	if res := f.call("list_events", map[string]any{"level": "fatal"}, nil); !res.IsError {
 		t.Error("bad level should be a tool error")

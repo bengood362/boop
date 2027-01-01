@@ -111,6 +111,8 @@ type Event struct {
 	// SilenceID is set when a silence rule stopped this event from being pushed.
 	SilenceID string `json:"silence_id,omitempty"`
 	Silenced  bool   `json:"silenced"`
+	// Archived is set when the owner dismissed this event from the inbox.
+	Archived bool `json:"archived"`
 	// Group is set in grouped listings for events that carry a fingerprint: this
 	// event is the latest of Count occurrences sharing (project, fingerprint).
 	Group *GroupInfo `json:"group,omitempty"`
@@ -132,6 +134,7 @@ type Filter struct {
 	Before      string // cursor: id of the last event seen
 	Limit       int
 	Silenced    *bool  // nil = any
+	Archived    *bool  // nil = any
 	Since       string // created_at >= (TimeLayout or RFC 3339)
 	Until       string // created_at < (TimeLayout or RFC 3339)
 	// Query is a case-insensitive substring match over title, body, source,
@@ -279,14 +282,14 @@ func (s *Store) create(ctx context.Context, projectID string, in Input, r *redac
 	return s.Get(context.WithoutCancel(ctx), e.ID)
 }
 
-const selectCols = `e.id, COALESCE(e.external_id, ''), e.project_id, p.name, p.slug, p.icon, e.source, e.type, e.level, e.title, e.body, e.fingerprint, e.payload_json, e.actions_json, e.occurred_at, e.created_at, COALESCE(e.silence_id, '')`
+const selectCols = `e.id, COALESCE(e.external_id, ''), e.project_id, p.name, p.slug, p.icon, e.source, e.type, e.level, e.title, e.body, e.fingerprint, e.payload_json, e.actions_json, e.occurred_at, e.created_at, COALESCE(e.silence_id, ''), e.archived_at IS NOT NULL`
 
 const fromClause = ` FROM events e JOIN projects p ON p.id = e.project_id`
 
 func scan(row interface{ Scan(...any) error }, extra ...any) (Event, error) {
 	var e Event
 	var data, actions string
-	dest := []any{&e.ID, &e.ExternalID, &e.ProjectID, &e.ProjectName, &e.ProjectSlug, &e.ProjectIcon, &e.Source, &e.Type, &e.Level, &e.Title, &e.Body, &e.Fingerprint, &data, &actions, &e.OccurredAt, &e.CreatedAt, &e.SilenceID}
+	dest := []any{&e.ID, &e.ExternalID, &e.ProjectID, &e.ProjectName, &e.ProjectSlug, &e.ProjectIcon, &e.Source, &e.Type, &e.Level, &e.Title, &e.Body, &e.Fingerprint, &data, &actions, &e.OccurredAt, &e.CreatedAt, &e.SilenceID, &e.Archived}
 	dest = append(dest, extra...)
 	err := row.Scan(dest...)
 	e.Data = json.RawMessage(data)
@@ -339,6 +342,13 @@ func filterClause(f Filter, alias string) (where []string, args []any) {
 			where = append(where, a+"silence_id IS NULL")
 		}
 	}
+	if f.Archived != nil {
+		if *f.Archived {
+			where = append(where, a+"archived_at IS NOT NULL")
+		} else {
+			where = append(where, a+"archived_at IS NULL")
+		}
+	}
 	if f.Since != "" {
 		where = append(where, a+"created_at >= ?")
 		args = append(args, f.Since)
@@ -368,6 +378,14 @@ func normaliseTime(s string) (string, error) {
 	return ids.Format(t), nil
 }
 
+func (f *Filter) normaliseTimes() (err error) {
+	if f.Since, err = normaliseTime(f.Since); err != nil {
+		return err
+	}
+	f.Until, err = normaliseTime(f.Until)
+	return err
+}
+
 // List returns events newest-first using keyset pagination on (created_at, id).
 //
 // With f.Grouped, events that share a non-empty fingerprint within a project
@@ -380,11 +398,7 @@ func (s *Store) List(ctx context.Context, f Filter) (Page, error) {
 	if f.Limit > MaxLimit {
 		f.Limit = MaxLimit
 	}
-	var err error
-	if f.Since, err = normaliseTime(f.Since); err != nil {
-		return Page{}, err
-	}
-	if f.Until, err = normaliseTime(f.Until); err != nil {
+	if err := f.normaliseTimes(); err != nil {
 		return Page{}, err
 	}
 	where, args := filterClause(f, "e")
@@ -465,6 +479,58 @@ func (s *Store) SetSilence(ctx context.Context, eventID, silenceID string) error
 func (s *Store) ClearSilence(ctx context.Context, eventID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE events SET silence_id = NULL WHERE id = ?`, eventID)
 	return err
+}
+
+// Archive takes an event out of the inbox and stops any push still waiting for
+// it. The event stays stored.
+//
+// row is the filter of the listing the event was shown in. With row.Grouped the
+// event stands for its group, so every occurrence counted in that row goes too.
+// Occurrences newer than the event were not in the row and stay in the inbox.
+func (s *Store) Archive(ctx context.Context, id string, row Filter) (Event, error) {
+	return s.setArchived(ctx, id, row, true)
+}
+
+// Unarchive puts an event, or the group it stands for (see Archive), back in
+// the inbox without pushing it.
+func (s *Store) Unarchive(ctx context.Context, id string, row Filter) (Event, error) {
+	return s.setArchived(ctx, id, row, false)
+}
+
+func (s *Store) setArchived(ctx context.Context, id string, row Filter, archived bool) (Event, error) {
+	if err := row.normaliseTimes(); err != nil {
+		return Event{}, err
+	}
+	e, err := s.Get(ctx, id)
+	if err != nil {
+		return Event{}, err
+	}
+	target, args := "id = ?", []any{e.ID}
+	if row.Grouped && e.Fingerprint != "" {
+		where, rowArgs := filterClause(row, "events")
+		where = append(where, "project_id = ?", "fingerprint = ?", "(created_at, id) <= (?, ?)")
+		target += " OR (" + strings.Join(where, " AND ") + ")"
+		args = append(append(args, rowArgs...), e.ProjectID, e.Fingerprint, e.CreatedAt, e.ID)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Event{}, err
+	}
+	defer tx.Rollback()
+	var at any
+	if archived {
+		at = ids.Now()
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE events SET archived_at = ? WHERE `+target, append([]any{at}, args...)...); err != nil {
+		return Event{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM push_outbox WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = push_outbox.event_id AND e.archived_at IS NOT NULL)`); err != nil {
+		return Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Event{}, err
+	}
+	return s.Get(context.WithoutCancel(ctx), id)
 }
 
 // CountSilenced returns how many stored events were silenced.

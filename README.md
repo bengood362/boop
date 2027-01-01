@@ -234,7 +234,7 @@ All endpoints are under `/api/v1` (except the Sentry envelope endpoint). Errors 
 | GET | `/health` | none | `{"status":"ok"}` |
 | POST | `/api/v1/events` | project key | Create event, returns `{id, created_at}` |
 | POST | `/api/:id/envelope/` | Sentry DSN key | [Sentry SDK](#sentry-sdks--drop-in-dsn) ingest; DSN public key is a project API key |
-| GET | `/api/v1/events?project=&level=&source=&fingerprint=&since=&until=&silenced=&grouped=&before=&limit=` | device or none | List, newest first; `next_cursor` feeds `before`; `silenced=true\|false` filters; `grouped=true` collapses repeated fingerprints into one row with `group: {count, first_seen, last_seen}` |
+| GET | `/api/v1/events?project=&level=&source=&fingerprint=&since=&until=&silenced=&archived=&grouped=&before=&limit=` | device or none | List, newest first; `next_cursor` feeds `before`; `silenced=true\|false` and `archived=true\|false` filter (omit for both); `grouped=true` collapses repeated fingerprints into one row with `group: {count, first_seen, last_seen}` |
 | GET | `/api/v1/events/:id` | device or none | Full event |
 | GET | `/api/v1/events/:id/deliveries` | device or none | Push attempts for an event |
 | GET/POST | `/api/v1/projects` | admin | List / create (returns `api_key` once) |
@@ -252,6 +252,8 @@ All endpoints are under `/api/v1` (except the Sentry envelope endpoint). Errors 
 | GET | `/api/v1/silences/:id` | admin | One rule |
 | DELETE | `/api/v1/silences/:id` | admin | Remove a rule (already-silenced events keep their flag) |
 | POST | `/api/v1/events/:id/unsilence` | admin | Clear the flag and push the event now |
+| POST | `/api/v1/events/:id/archive` | admin | Dismiss from the inbox: the event stays stored and a push still waiting is cancelled. Returns the event. With `grouped=true` and the filters of a grouped listing, every occurrence counted in that row goes too; newer ones stay |
+| POST | `/api/v1/events/:id/unarchive` | admin | Put it back in the inbox without pushing; same parameters |
 | POST | `/api/v1/test` | admin | Create a test event and push it |
 | POST | `/mcp` | MCP token, device, or admin | Read-only [MCP](#mcp-for-ai-agents) endpoint (Streamable HTTP); off by default (`404 mcp_disabled`) until enabled in Settings |
 

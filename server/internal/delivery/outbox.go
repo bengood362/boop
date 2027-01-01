@@ -127,6 +127,12 @@ func (d *Dispatcher) attempt(ctx context.Context, id string, attempts int) error
 	if err != nil {
 		return err
 	}
+	// Dismissing an event deletes its queue row, so look at the row rather than
+	// the event: it may have been put back in the inbox since.
+	var queued bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM push_outbox WHERE event_id = ?)`, id).Scan(&queued); err != nil || !queued {
+		return err
+	}
 	p, err := d.projects.Get(ctx, e.ProjectID)
 	if errors.Is(err, projects.ErrNotFound) {
 		return nil
