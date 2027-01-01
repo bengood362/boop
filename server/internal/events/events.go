@@ -217,6 +217,17 @@ func Validate(in Input, r *redact.Redactor) (Input, []byte, error) {
 
 // Create validates, redacts and stores an event for projectID.
 func (s *Store) Create(ctx context.Context, projectID string, in Input, r *redact.Redactor) (Event, error) {
+	return s.create(ctx, projectID, in, r, false)
+}
+
+// CreateQueued is Create, and records in the same transaction that the event
+// still has to be pushed. The caller must then enqueue or cancel it with the
+// delivery dispatcher.
+func (s *Store) CreateQueued(ctx context.Context, projectID string, in Input, r *redact.Redactor) (Event, error) {
+	return s.create(ctx, projectID, in, r, true)
+}
+
+func (s *Store) create(ctx context.Context, projectID string, in Input, r *redact.Redactor, queued bool) (Event, error) {
 	in, data, err := Validate(in, r)
 	if err != nil {
 		return Event{}, err
@@ -244,14 +255,28 @@ func (s *Store) Create(ctx context.Context, projectID string, in Input, r *redac
 		}
 		actionsJSON = string(b)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO events
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Event{}, err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO events
 		(id, external_id, project_id, source, type, level, title, body, fingerprint, payload_json, actions_json, occurred_at, created_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.ID, nullable(e.ExternalID), e.ProjectID, e.Source, e.Type, e.Level, e.Title, e.Body, e.Fingerprint, string(e.Data), actionsJSON, e.OccurredAt, e.CreatedAt)
 	if err != nil {
 		return Event{}, err
 	}
-	return s.Get(ctx, e.ID)
+	if queued {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO push_outbox (event_id, next_attempt_at, created_at) VALUES (?,?,?)`, e.ID, e.CreatedAt, e.CreatedAt); err != nil {
+			return Event{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Event{}, err
+	}
+	// Stored: a caller that hangs up now must not turn this into a failure.
+	return s.Get(context.WithoutCancel(ctx), e.ID)
 }
 
 const selectCols = `e.id, COALESCE(e.external_id, ''), e.project_id, p.name, p.slug, p.icon, e.source, e.type, e.level, e.title, e.body, e.fingerprint, e.payload_json, e.actions_json, e.occurred_at, e.created_at, COALESCE(e.silence_id, '')`

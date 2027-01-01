@@ -86,7 +86,6 @@ func run() error {
 		log.Warn("apns.not_configured", "missing", cfg.APNS.Missing())
 	}
 	dispatcher := delivery.New(db, devStore, sender, webPushStore, webPushClient, log)
-	dispatcher.Start(ctx)
 
 	admin := auth.NewAdmin(cfg.AdminUser, cfg.AdminPassword)
 	if admin.Enabled() {
@@ -102,6 +101,11 @@ func run() error {
 		WebPush: webPushStore, WebPushClient: webPushClient,
 		Dispatcher: dispatcher, APNS: client, APNSError: apnsErr, Admin: admin, StartedAt: time.Now(), Web: web.Handler(),
 	}
+
+	if err := srv.RecoverPushes(ctx); err != nil {
+		return fmt.Errorf("recover pending pushes: %w", err)
+	}
+	dispatcher.Start(ctx)
 
 	go retentionLoop(ctx, log, st, evStore, srv.Pairing, cfg.RetentionDays)
 

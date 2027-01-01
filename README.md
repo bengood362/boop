@@ -325,6 +325,10 @@ iOS Home Screen apps keep storage separate from Safari. If admin authentication 
 
 **What the push service sees:** the alert text is encrypted for your phone and padded to a fixed size. Apple (or Google, for Chrome) can see the phone's push address, the time, an event id, your server's public IP address and `BOOP_WEB_PUSH_CONTACT`. Alerts wait up to 24 hours for a phone that is offline.
 
+## Delivery
+
+An accepted event (`201`) is on disk together with a note that it still has to be pushed. Restarting Boop resumes unsent alerts. If a push service or the network is down, Boop retries after 5 seconds, backing off to every 5 minutes, and gives up after 24 hours; the event stays in the inbox either way. **Send test notification** and unsilencing push once and report the result instead of retrying.
+
 ## Deploying with Dokploy (or any compose host)
 
 Use `docker-compose.dokploy.yml`, not `docker-compose.yml`. It swaps the `./data` bind mount for a named volume (the bind mount is created root-owned on the host, and the image runs as uid 1000, so SQLite cannot write `/data/boop.db`), joins the external `dokploy-network` so Traefik can route to it, and drops the published port so the server is reachable only through your HTTPS proxy.

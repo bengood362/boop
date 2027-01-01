@@ -164,6 +164,9 @@ func TestSendRetriesOnlyTransientFailures(t *testing.T) {
 		if (err == nil) != tc.ok || calls != tc.calls || len(topics) != 1 {
 			t.Errorf("HTTP %d: err = %v, calls = %d, topics = %v", tc.first, err, calls, topics)
 		}
+		if errors.Is(err, ErrTemporary) {
+			t.Errorf("HTTP %d: %v is marked temporary", tc.first, err)
+		}
 		if tc.first == 403 && !strings.Contains(err.Error(), "SomeReason") {
 			t.Errorf("error hides the push service's reason: %v", err)
 		}
@@ -174,7 +177,7 @@ func TestErrorsDoNotExposeEndpoint(t *testing.T) {
 	c, _ := newTestClient(t, "", nil)
 	c.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("no route") })}
 	_, err := c.Send(context.Background(), Subscription{Endpoint: "https://push.example.test/private-token", P256DH: testP256DH, Auth: testAuth}, Notification{Title: "x"})
-	if err == nil || strings.Contains(err.Error(), "private-token") || !strings.Contains(err.Error(), "no route") {
+	if err == nil || strings.Contains(err.Error(), "private-token") || !strings.Contains(err.Error(), "no route") || !errors.Is(err, ErrTemporary) {
 		t.Errorf("err = %v", err)
 	}
 }

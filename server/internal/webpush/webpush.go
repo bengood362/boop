@@ -44,6 +44,8 @@ var (
 	ErrInvalid = errors.New("invalid web push subscription")
 	// ErrSubscriptionExpired marks a 404/410 response from a push service.
 	ErrSubscriptionExpired = errors.New("web push subscription expired")
+	// ErrTemporary marks failures worth trying again later.
+	ErrTemporary = errors.New("temporary failure")
 )
 
 // Keys are the browser-generated encryption keys for a PushSubscription.
@@ -325,10 +327,12 @@ func (c *Client) Send(ctx context.Context, sub Subscription, n Notification) (st
 	}
 	select {
 	case <-time.After(retryDelay):
+		id, retry, err = c.send(ctx, sub, n, body)
 	case <-ctx.Done():
-		return "", err
 	}
-	id, _, err = c.send(ctx, sub, n, body)
+	if err != nil && retry {
+		err = fmt.Errorf("%w: %w", ErrTemporary, err)
+	}
 	return id, err
 }
 

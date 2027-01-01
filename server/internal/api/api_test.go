@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 
 // fakeSender records notifications instead of talking to APNs.
 type fakeSender struct {
+	mu   sync.Mutex
 	sent []sentPush
 	err  error
 }
@@ -57,7 +60,15 @@ func (f *fakeWebPushSender) Send(_ context.Context, sub webpush.Subscription, n 
 	return "web-message-id", nil
 }
 
+func (f *fakeSender) all() []sentPush {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
+}
+
 func (f *fakeSender) Send(_ context.Context, token string, n apns.Notification) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.sent = append(f.sent, sentPush{token, n})
 	if f.err != nil {
 		return "", f.err
@@ -601,11 +612,11 @@ func TestDeliveryFanOut(t *testing.T) {
 	if len(dl) != 2 {
 		t.Fatalf("deliveries = %d, want 2 (only devices with tokens)", len(dl))
 	}
-	if dl[0].(map[string]any)["status"] != "sent" || len(e.sender.sent) != 2 {
+	if dl[0].(map[string]any)["status"] != "sent" || len(e.sender.all()) != 2 {
 		t.Errorf("deliveries: %s", r.raw)
 	}
-	if e.sender.sent[0].n.Title != "Uini · Test boop" || e.sender.sent[0].n.EventID == "" || e.sender.sent[0].n.ProjectID != pid {
-		t.Errorf("notification = %+v", e.sender.sent[0].n)
+	if e.sender.all()[0].n.Title != "Uini · Test boop" || e.sender.all()[0].n.EventID == "" || e.sender.all()[0].n.ProjectID != pid {
+		t.Errorf("notification = %+v", e.sender.all()[0].n)
 	}
 	evID := r.body["event"].(map[string]any)["id"].(string)
 	r = e.do("GET", "/api/v1/events/"+evID+"/deliveries", "", nil)
@@ -617,27 +628,27 @@ func TestDeliveryFanOut(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.server.Dispatcher.Start(ctx)
-	before := len(e.sender.sent)
+	before := len(e.sender.all())
 	e.do("POST", "/api/v1/events", key, map[string]string{"title": "Critical thing", "level": "critical"})
 	deadline := time.Now().Add(3 * time.Second)
-	for len(e.sender.sent) < before+2 && time.Now().Before(deadline) {
+	for len(e.sender.all()) < before+2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(e.sender.sent) != before+2 {
-		t.Fatalf("async delivery: sent %d", len(e.sender.sent)-before)
+	if len(e.sender.all()) != before+2 {
+		t.Fatalf("async delivery: sent %d", len(e.sender.all())-before)
 	}
-	if !e.sender.sent[len(e.sender.sent)-1].n.Prominent {
+	if !e.sender.all()[len(e.sender.all())-1].n.Prominent {
 		t.Error("critical should be prominent")
 	}
 
 	// Notifications respect project preferences.
 	e.do("PATCH", "/api/v1/projects/"+pid, "", map[string]any{"min_level": "error"})
-	before = len(e.sender.sent)
+	before = len(e.sender.all())
 	e.do("POST", "/api/v1/events", key, map[string]string{"title": "just info"})
 	e.do("POST", "/api/v1/test", "", nil) // success < error
 	time.Sleep(100 * time.Millisecond)
-	if len(e.sender.sent) != before {
-		t.Errorf("min_level ignored: %d new sends", len(e.sender.sent)-before)
+	if len(e.sender.all()) != before {
+		t.Errorf("min_level ignored: %d new sends", len(e.sender.all())-before)
 	}
 
 	// Status page reflects last push.
@@ -974,7 +985,7 @@ func TestSilences(t *testing.T) {
 		t.Errorf("list: %s", r.raw)
 	}
 
-	sent := func() int { return len(e.sender.sent) }
+	sent := func() int { return len(e.sender.all()) }
 	wait := func(n int) {
 		deadline := time.Now().Add(2 * time.Second)
 		for sent() < n && time.Now().Before(deadline) {
@@ -1121,13 +1132,13 @@ func TestEventActions(t *testing.T) {
 
 	// The push carries the actions and asks for the actions category.
 	deadline := time.Now().Add(3 * time.Second)
-	for len(e.sender.sent) < 1 && time.Now().Before(deadline) {
+	for len(e.sender.all()) < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(e.sender.sent) < 1 {
+	if len(e.sender.all()) < 1 {
 		t.Fatal("no push sent")
 	}
-	n := e.sender.sent[0].n
+	n := e.sender.all()[0].n
 	if len(n.Actions) != 2 || n.Actions[0].Label != "Open in Stripe" {
 		t.Errorf("push actions = %+v", n.Actions)
 	}
@@ -1389,5 +1400,39 @@ func TestMCPEndpointAuth(t *testing.T) {
 	e.server.Config.MCPToken = "boop_mcp_test_token_1234"
 	if r := e.do("GET", "/api/v1/settings", "", nil); r.body["mcp_token_set"] != true || strings.Contains(string(r.raw), "boop_mcp_test_token_1234") {
 		t.Errorf("token flag must be reported without the token: %s", r.raw)
+	}
+}
+
+// The server can stop after storing an event but before checking silence rules.
+func TestRecoverPushesAppliesSilences(t *testing.T) {
+	e := newEnv(t)
+	pid, _ := e.createProject("Uini")
+	_, c := e.pairDevice("phone")
+	e.do("POST", "/api/v1/devices", c, map[string]string{"device_token": "t1"})
+	e.do("POST", "/api/v1/silences", "", map[string]string{"field": "title", "value": "noisy"})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, title := range []string{"noisy", "important"} {
+		if _, err := e.server.Events.CreateQueued(ctx, pid, events.Input{Title: title}, e.server.redactor(ctx)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.server.RecoverPushes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.server.Dispatcher.Start(ctx)
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := e.server.DB.QueryRow(`SELECT COUNT(*) FROM push_outbox`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	cancel()
+	e.server.Dispatcher.Wait()
+	if len(e.sender.all()) != 1 || e.sender.all()[0].n.Body != "important" {
+		t.Errorf("sent = %+v", e.sender.all())
 	}
 }

@@ -613,15 +613,13 @@ func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	e, err := s.Events.Create(r.Context(), p.ID, in, s.redactor(r.Context()))
+	e, err := s.Events.CreateQueued(r.Context(), p.ID, in, s.redactor(r.Context()))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.Log.Info("event.created", "event_id", e.ID, "project_id", p.ID, "event_level", e.Level)
-	if silenced := s.applySilence(r.Context(), &e); !silenced {
-		s.Dispatcher.Enqueue(e, p)
-	}
+	s.pushUnlessSilenced(r.Context(), &e)
 	writeJSON(w, http.StatusCreated, map[string]string{"id": e.ID, "created_at": e.CreatedAt})
 }
 
@@ -673,6 +671,33 @@ func (s *Server) eventDeliveries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deliveries": d})
+}
+
+// pushUnlessSilenced settles an event stored with CreateQueued.
+func (s *Server) pushUnlessSilenced(ctx context.Context, e *events.Event) {
+	ctx = context.WithoutCancel(ctx) // the event is stored; finish even if the client hangs up
+	if s.applySilence(ctx, e) {
+		s.Dispatcher.Cancel(ctx, e.ID)
+	} else {
+		s.Dispatcher.Enqueue(ctx, e.ID)
+	}
+}
+
+// RecoverPushes settles events whose request was cut short by the server
+// stopping. Call it before serving requests.
+func (s *Server) RecoverPushes(ctx context.Context) error {
+	undecided, err := s.Dispatcher.Undecided(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range undecided {
+		e, err := s.Events.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		s.pushUnlessSilenced(ctx, &e)
+	}
+	return nil
 }
 
 // applySilence marks e as silenced when a rule matches and reports whether it did.

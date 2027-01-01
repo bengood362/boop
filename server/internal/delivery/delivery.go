@@ -60,13 +60,14 @@ type Dispatcher struct {
 	log           *slog.Logger
 	timeout       time.Duration
 
-	queue chan job
-	wg    sync.WaitGroup
-}
-
-type job struct {
-	event   events.Event
-	project projects.Project
+	events   *events.Store
+	projects *projects.Store
+	wake     chan struct{}
+	wg       sync.WaitGroup
+	// unrecorded holds targets reached while the database could not be written,
+	// so a full disk cannot turn one alert into an endless stream of them. Only
+	// the worker uses it.
+	unrecorded map[string]map[string]bool
 }
 
 // New returns a Dispatcher. Either sender may be nil, in which case attempts
@@ -74,56 +75,38 @@ type job struct {
 func New(db *sql.DB, d *devices.Store, sender Sender, webStore *webpush.Store, webSender WebPushSender, log *slog.Logger) *Dispatcher {
 	return &Dispatcher{
 		db: db, devices: d, sender: sender, webPush: webStore, webPushSender: webSender,
-		log: log, timeout: 10 * time.Second, queue: make(chan job, 1024),
+		log: log, timeout: 10 * time.Second, events: events.New(db), projects: projects.New(db), wake: make(chan struct{}, 1),
+		unrecorded: map[string]map[string]bool{},
 	}
-}
-
-// Start runs the background worker until ctx is cancelled.
-func (d *Dispatcher) Start(ctx context.Context) {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case j := <-d.queue:
-				d.Deliver(context.Background(), j.event, j.project)
-			}
-		}
-	}()
 }
 
 // Wait blocks until the worker has stopped.
 func (d *Dispatcher) Wait() { d.wg.Wait() }
 
-// Enqueue schedules delivery without blocking the caller. If the queue is
-// full the event is delivered synchronously instead.
-func (d *Dispatcher) Enqueue(e events.Event, p projects.Project) {
-	select {
-	case d.queue <- job{event: e, project: p}:
-	default:
-		d.Deliver(context.Background(), e, p)
-	}
-}
-
 // Deliver pushes e through every configured transport synchronously and
 // returns all recorded attempts. A failure in one transport never blocks the
-// other.
+// other. It does not retry later; events from apps go through the queue instead.
 func (d *Dispatcher) Deliver(ctx context.Context, e events.Event, p projects.Project) []Delivery {
-	if !p.Notify || !levels.AtLeast(e.Level, p.MinLevel) {
-		return nil
-	}
-	out := d.deliverAPNS(ctx, e, p)
-	out = append(out, d.deliverWebPush(ctx, e, p)...)
+	out, _ := d.deliver(ctx, e, p, func(string, string) bool { return true })
 	return out
 }
 
-func (d *Dispatcher) deliverAPNS(ctx context.Context, e events.Event, p projects.Project) []Delivery {
+// deliver pushes e to every target that want accepts, given its id and when it
+// was added. retry reports whether some of them may succeed later.
+func (d *Dispatcher) deliver(ctx context.Context, e events.Event, p projects.Project, want func(id, addedAt string) bool) (out []Delivery, retry bool) {
+	if !p.Notify || !levels.AtLeast(e.Level, p.MinLevel) {
+		return nil, false
+	}
+	out, retryAPNS := d.deliverAPNS(ctx, e, p, want)
+	web, retryWeb := d.deliverWebPush(ctx, e, p, want)
+	return append(out, web...), retryAPNS || retryWeb
+}
+
+func (d *Dispatcher) deliverAPNS(ctx context.Context, e events.Event, p projects.Project, want func(id, addedAt string) bool) (out []Delivery, retry bool) {
 	devs, err := d.devices.Pushable(ctx)
 	if err != nil {
 		d.log.Error("push.targets_failed", "transport", "apns", "event_id", e.ID, "error", err.Error())
-		return nil
+		return nil, true
 	}
 	n := apns.Notification{
 		Title:     p.Name + " · " + e.Title,
@@ -139,8 +122,10 @@ func (d *Dispatcher) deliverAPNS(ctx context.Context, e events.Event, p projects
 		n.Body = e.Title
 		n.Title = p.Name
 	}
-	var out []Delivery
 	for _, dev := range devs {
+		if !want(dev.ID, dev.CreatedAt) {
+			continue
+		}
 		rec := Delivery{ID: ids.New("dlv"), EventID: e.ID, DeviceID: dev.ID, DeviceName: dev.Name, Transport: "apns", AttemptedAt: ids.Now()}
 		if d.sender == nil {
 			rec.Status = StatusSkipped
@@ -156,6 +141,7 @@ func (d *Dispatcher) deliverAPNS(ctx context.Context, e events.Event, p projects
 				if errors.As(err, &ae) && ae.Unregistered() {
 					_ = d.devices.ClearToken(ctx, dev.ID)
 				}
+				retry = retry || ae != nil && ae.Retryable()
 				d.log.Warn("push.failed", "transport", "apns", "event_id", e.ID, "device_id", dev.ID, "error", rec.Error)
 			} else {
 				rec.Status = StatusSent
@@ -163,23 +149,24 @@ func (d *Dispatcher) deliverAPNS(ctx context.Context, e events.Event, p projects
 				d.log.Info("push.sent", "transport", "apns", "event_id", e.ID, "device_id", dev.ID, "apns_id", apnsID)
 			}
 		}
+		d.dropFailures(ctx, `DELETE FROM deliveries WHERE event_id = ? AND device_id = ? AND status = ?`, rec)
 		if _, err := d.db.ExecContext(ctx, `INSERT INTO deliveries (id, event_id, device_id, status, apns_id, error, attempted_at, created_at) VALUES (?,?,?,?,?,?,?,?)`,
 			rec.ID, rec.EventID, rec.DeviceID, rec.Status, rec.APNSID, rec.Error, rec.AttemptedAt, rec.AttemptedAt); err != nil {
 			d.log.Error("delivery.record_failed", "error", err.Error())
 		}
 		out = append(out, rec)
 	}
-	return out
+	return out, retry
 }
 
-func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p projects.Project) []Delivery {
+func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p projects.Project, want func(id, addedAt string) bool) (out []Delivery, retry bool) {
 	if d.webPush == nil {
-		return nil
+		return nil, false
 	}
 	subs, err := d.webPush.List(ctx)
 	if err != nil {
 		d.log.Error("push.targets_failed", "transport", "web_push", "event_id", e.ID, "error", err.Error())
-		return nil
+		return nil, true
 	}
 	n := webpush.Notification{
 		Title: p.Name + " · " + e.Title, Body: e.Body, EventID: e.ID, ProjectID: p.ID, Level: e.Level,
@@ -189,8 +176,10 @@ func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p proje
 		n.Body = e.Title
 		n.Title = p.Name
 	}
-	out := make([]Delivery, 0, len(subs))
 	for _, sub := range subs {
+		if !want(sub.ID, sub.CreatedAt) {
+			continue
+		}
 		rec := Delivery{ID: ids.New("dlv"), EventID: e.ID, DeviceID: sub.ID, DeviceName: sub.Name, Transport: "web_push", AttemptedAt: ids.Now()}
 		expired := false
 		if d.webPushSender == nil {
@@ -204,6 +193,7 @@ func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p proje
 				rec.Status = StatusFailed
 				rec.Error = err.Error()
 				expired = errors.Is(err, webpush.ErrSubscriptionExpired)
+				retry = retry || errors.Is(err, webpush.ErrTemporary)
 				d.log.Warn("push.failed", "transport", "web_push", "event_id", e.ID, "subscription_id", sub.ID, "expired", expired, "error", rec.Error)
 			} else {
 				rec.Status = StatusSent
@@ -214,6 +204,7 @@ func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p proje
 				d.log.Info("push.sent", "transport", "web_push", "event_id", e.ID, "subscription_id", sub.ID)
 			}
 		}
+		d.dropFailures(ctx, `DELETE FROM web_push_deliveries WHERE event_id = ? AND subscription_id = ? AND status = ?`, rec)
 		if _, err := d.db.ExecContext(ctx, `INSERT INTO web_push_deliveries
 			(id, event_id, subscription_id, target_name, status, message_id, error, attempted_at, created_at)
 			VALUES (?,?,?,?,?,?,?,?,?)`, rec.ID, rec.EventID, sub.ID, rec.DeviceName, rec.Status, rec.MessageID, rec.Error, rec.AttemptedAt, rec.AttemptedAt); err != nil {
@@ -226,7 +217,15 @@ func (d *Dispatcher) deliverWebPush(ctx context.Context, e events.Event, p proje
 		}
 		out = append(out, rec)
 	}
-	return out
+	return out, retry
+}
+
+// dropFailures removes earlier failures for the same target, so a day of retries
+// leaves one line of history instead of hundreds.
+func (d *Dispatcher) dropFailures(ctx context.Context, query string, rec Delivery) {
+	if _, err := d.db.ExecContext(ctx, query, rec.EventID, rec.DeviceID, StatusFailed); err != nil {
+		d.log.Error("delivery.cleanup_failed", "error", err.Error())
+	}
 }
 
 // ForEvent lists deliveries recorded for an event.
