@@ -9,9 +9,13 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 - **Dark mode.** The web UI follows the device's light/dark setting, including while it is open. Light mode is unchanged.
 - **Dismiss to an archive.** Dismiss events from the inbox or an event's page; a grouped row goes with every occurrence counted in it, and later ones show up as a fresh row. Dismissed events are kept under **Archive** in the inbox, can be put back, and follow the same retention as the rest. Web UI only: the iOS app lists dismissed events with the others. Dismissing stops a push that is still being retried. `POST /api/v1/events/:id/archive` and `/unarchive`, an `archived` field and filter on `GET /api/v1/events` (without the filter, both are returned) and on the MCP `list_events` tool. Migration `0006_event_archive.sql` adds a column and an index.
 
+### Changed
+- **Admin logins last 7 days and renew with use.** They were a fixed 30 days. Changing `BOOP_ADMIN_USER` or `BOOP_ADMIN_PASSWORD` still signs everyone out when Boop starts with the new value; a restart alone no longer does.
+
 ### Fixed
 - **Alerts survive restarts and outages.** Events waiting to be pushed were held in memory and lost when Boop stopped, and a push that failed twice was dropped. They are now saved with the event, resumed on start, and retried for up to 24 hours (at most 5 minutes apart). Devices that already received an alert are skipped. An alert can repeat only if Boop is killed after a push service accepts it and before that is recorded; the repeat carries the same id, so it normally replaces the first.
 - **Silenced events links.** The links in Settings and on a silenced event's page open the list instead of "Nothing here", and include dismissed events.
+- **Restarts no longer sign you out.** Admin logins were held in memory. They are now saved in SQLite as hashes. Upgrading asks for one last sign-in. A database error while checking a login now returns 500 instead of showing the sign-in screen.
 
 ### Security
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.

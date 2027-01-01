@@ -113,12 +113,23 @@ func newEnv(t *testing.T) *env {
 		WebPush:       webStore,
 		Dispatcher:    delivery.New(db, dev, sender, webStore, webSender, log),
 		WebPushClient: webClient,
-		Admin:         auth.NewAdmin("", ""),
 		StartedAt:     time.Now(),
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, server: s, sender: sender, webSender: webSender}
+	e := &env{t: t, srv: srv, server: s, sender: sender, webSender: webSender}
+	e.setAdmin("", "")
+	return e
+}
+
+// setAdmin replaces the Admin like a restart with these credentials would.
+func (e *env) setAdmin(username, password string) {
+	e.t.Helper()
+	a, err := auth.NewAdmin(context.Background(), e.server.DB, e.server.Log, username, password)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.server.Admin = a
 }
 
 type resp struct {
@@ -828,7 +839,7 @@ func TestUnknownAPIRouteIsJSON404(t *testing.T) {
 
 func TestAdminAuth(t *testing.T) {
 	e := newEnv(t)
-	e.server.Admin = auth.NewAdmin("chris", "correct horse battery")
+	e.setAdmin("chris", "correct horse battery")
 
 	// Unauthenticated: status says login required, admin + reader endpoints refuse.
 	r := e.do("GET", "/api/v1/auth/me", "", nil)
@@ -940,12 +951,28 @@ func TestAdminAuth(t *testing.T) {
 		t.Errorf("device read under admin auth: %d", r.status)
 	}
 
+	// A restart keeps the session.
+	e.setAdmin("chris", "correct horse battery")
+	if r := withCookie("GET", "/api/v1/projects", nil); r.status != 200 {
+		t.Errorf("session after restart: %d", r.status)
+	}
+
 	// Logout revokes the session.
 	if r := withCookie("POST", "/api/v1/auth/logout", nil); r.status != 204 {
 		t.Errorf("logout: %d", r.status)
 	}
 	if r := withCookie("GET", "/api/v1/projects", nil); r.status != 401 {
 		t.Errorf("session should be revoked: %d", r.status)
+	}
+
+	// A failed check is a server error, not a sign-out.
+	if _, err := e.server.DB.Exec(`DROP TABLE admin_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/auth/me", "/api/v1/projects"} {
+		if r := withCookie("GET", path, nil); r.status != 500 {
+			t.Errorf("%s with a broken database: %d, want 500", path, r.status)
+		}
 	}
 }
 
@@ -1333,7 +1360,7 @@ func TestMCPEndpointAuth(t *testing.T) {
 	e.do("PATCH", "/api/v1/settings", "", map[string]any{"mcp_enabled": true})
 	// Lock the server down: admin login required, MCP token configured.
 	e.server.Config.MCPToken = "boop_mcp_test_token_1234"
-	e.server.Admin = auth.NewAdmin("admin", "correct horse battery")
+	e.setAdmin("admin", "correct horse battery")
 
 	cases := []struct {
 		name   string
@@ -1373,7 +1400,7 @@ func TestMCPEndpointAuth(t *testing.T) {
 	}
 
 	// With admin auth off and no token, /mcp is open like the rest of the read API.
-	e.server.Admin = auth.NewAdmin("", "")
+	e.setAdmin("", "")
 	e.server.Config.MCPToken = ""
 	if r := e.mcpCall("", "list_projects", nil); r.status != 200 {
 		t.Errorf("open mode: %d %s", r.status, r.raw)
