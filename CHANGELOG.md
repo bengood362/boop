@@ -16,6 +16,13 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 - **Alerts survive restarts and outages.** Events waiting to be pushed were held in memory and lost when Boop stopped, and a push that failed twice was dropped. They are now saved with the event, resumed on start, and retried for up to 24 hours (at most 5 minutes apart). Devices that already received an alert are skipped. An alert can repeat only if Boop is killed after a push service accepts it and before that is recorded; the repeat carries the same id, so it normally replaces the first.
 - **Silenced events links.** The links in Settings and on a silenced event's page open the list instead of "Nothing here", and include dismissed events.
 - **Restarts no longer sign you out.** Admin logins were held in memory. They are now saved in SQLite as hashes. Upgrading asks for one last sign-in. A database error while checking a login now returns 500 instead of showing the sign-in screen.
+- Settings counts Web Push devices under **Devices**.
+
+### Changed
+- **Web Push first.** The setup wizard, Devices and Settings now lead with Home Screen and browser notifications; the wizard has four steps and shows a QR code for opening Boop on a phone. The native iOS app and APNs keep working and moved to an optional section at the end of Devices and Settings.
+- The header says when no device has notifications on, instead of "APNs not configured". It mentions the native app only when that is partly set up or has a paired phone it cannot reach.
+- Test notifications give one result covering every device. They no longer say nothing was sent when Web Push delivered.
+- Leaving `APNS_*` unset no longer logs a warning at startup. Setting only some of them still does.
 
 ### Security
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.

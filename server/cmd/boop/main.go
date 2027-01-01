@@ -69,21 +69,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("initialize Web Push: %w", err)
 	}
-	var sender delivery.Sender
-	var client *apns.Client
-	apnsErr := ""
-	if cfg.APNS.Configured() {
-		client, err = apns.New(cfg.APNS)
-		if err != nil {
-			apnsErr = err.Error()
-			log.Warn("apns.invalid", "error", apnsErr)
-		} else {
-			sender = client
-			log.Info("apns.configured", "environment", cfg.APNS.Environment, "bundle_id", cfg.APNS.BundleID)
-		}
-	} else {
-		apnsErr = "missing " + join(cfg.APNS.Missing())
-		log.Warn("apns.not_configured", "missing", cfg.APNS.Missing())
+	log.Info("web_push.configured")
+	client, apnsErr := setupAPNS(cfg.APNS, log)
+	var sender delivery.Sender // stays a nil interface without a client
+	if client != nil {
+		sender = client
 	}
 	dispatcher := delivery.New(db, devStore, sender, webPushStore, webPushClient, log)
 
@@ -138,6 +128,27 @@ func run() error {
 	stop()
 	dispatcher.Wait()
 	return nil
+}
+
+// setupAPNS returns the client for the optional native iOS app, or nil and the
+// reason there is none. Leaving APNs unset is normal: Web Push does not use it.
+// Setting only part of it is a mistake worth a warning.
+func setupAPNS(cfg config.APNS, log *slog.Logger) (*apns.Client, string) {
+	if !cfg.Configured() {
+		if cfg.Unset() {
+			log.Debug("apns.not_configured", "hint", "optional; only the native iOS app uses it")
+		} else {
+			log.Warn("apns.not_configured", "missing", cfg.Missing())
+		}
+		return nil, "missing " + join(cfg.Missing())
+	}
+	client, err := apns.New(cfg)
+	if err != nil {
+		log.Warn("apns.invalid", "error", err.Error())
+		return nil, err.Error()
+	}
+	log.Info("apns.configured", "environment", cfg.Environment, "bundle_id", cfg.BundleID)
+	return client, ""
 }
 
 // retentionLoop prunes old events and expired logins once at start and then hourly.
