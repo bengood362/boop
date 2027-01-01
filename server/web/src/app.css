@@ -1,5 +1,6 @@
 /* Design tokens — copied verbatim from Design System/tokens/*.css */
 :root {
+  color-scheme: light dark;
   /* Core */
   --up-bg: #FDFDFE;
   --up-bg-hover: #FAFAFC;
@@ -22,6 +23,10 @@
   --up-accent-hover: #5A62D4;
   --up-accent-line: #8B92EC;
   --up-accent-tint: #EEF0FB;
+  --up-text-on-accent: #FDFDFE;
+  --up-disabled: #B4B6C2;
+  --up-text-on-disabled: #FDFDFE;
+  --up-knob: #FDFDFE;
   /* Status pastels */
   --up-operational: #DBDFF8;
   --up-operational-strong: #A9ADD9;
@@ -74,12 +79,50 @@
   --boop-info-strong: var(--up-operational-strong);
   --boop-success: #DDF3EA;
   --boop-success-strong: var(--up-alt-mint);
+  --boop-success-text: #2F8F6E;
   --boop-warning: #FCE8D0;
   --boop-warning-strong: var(--up-degraded-strong);
   --boop-error: #E8DFFA;
   --boop-error-strong: var(--up-outage-strong);
   --boop-critical: var(--up-outage);
   --boop-critical-strong: #6A45C4;
+}
+
+/* Dark values for the same roles. Tokens not listed keep their light value.
+   Every text token reaches WCAG AA (4.5:1) on the surfaces it is used on; see theme.test.ts.
+   --up-bg is repeated in index.html, which paints it before this file loads. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --up-bg: #15161D;
+    --up-bg-hover: #1C1E27;
+    --up-ink: #ECEDF3;
+    --up-surface-dark: #20222D; /* code blocks: raised above the page instead of darker than it */
+    --up-text: #ECEDF3;
+    --up-text-secondary: #B6B8C6;
+    --up-text-muted: #9C9EAB;
+    --up-text-inactive: #9193A2;
+    --up-text-faint: #9193A2;
+    --up-border-hairline: #272935;
+    --up-border-control: #3A3D4C;
+    --up-accent: #8F96EE;
+    --up-accent-hover: #B0B5F7;
+    --up-accent-line: #8F96EE;
+    --up-accent-tint: #252844;
+    --up-text-on-accent: #15161D;
+    --up-disabled: #2C2E3A;
+    --up-text-on-disabled: #9C9EAB;
+    --up-operational: #333758;
+    --up-outage-strong: #B094F2;
+    --up-shadow-tooltip: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --up-shadow-knob: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --up-ring-inset: inset 0 0 0 1px rgba(253, 253, 254, 0.08);
+    --boop-info-strong: #A9ADD9;
+    --boop-success: #17332B;
+    --boop-success-text: #6FCBAC;
+    --boop-warning: #37291A;
+    --boop-error: #2C2444;
+    --boop-critical-strong: #D6C6FF; /* stays the strongest level: darkest on light, lightest on dark */
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }

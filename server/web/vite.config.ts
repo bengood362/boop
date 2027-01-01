@@ -18,5 +18,6 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.ts'],
+    css: true, // otherwise app.css?raw is an empty string in tests
   },
 })

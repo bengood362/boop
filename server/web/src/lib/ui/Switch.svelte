@@ -33,7 +33,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: var(--up-bg);
+    background: var(--up-knob);
     box-shadow: var(--up-shadow-knob);
     transition: left 120ms ease-out;
   }

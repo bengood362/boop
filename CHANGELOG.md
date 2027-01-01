@@ -4,6 +4,9 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+- **Dark mode.** The web UI follows the device's light/dark setting, including while it is open. Light mode is unchanged.
+
 ## [1.3.0] — 2026-08-30
 
 ### Added

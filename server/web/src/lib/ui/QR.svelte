@@ -10,6 +10,6 @@
 <div class="qr" style="width: {size}px; height: {size}px">{@html svg}</div>
 
 <style>
-  .qr { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-tooltip); padding: 8px; background: var(--up-bg); }
+  .qr { border: 1px solid var(--up-border-hairline); border-radius: var(--up-radius-tooltip); padding: 8px; background: #FDFDFE; } /* dark-on-light in both modes so phones can scan it */
   .qr :global(svg) { width: 100%; height: 100%; display: block; }
 </style>

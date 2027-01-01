@@ -30,9 +30,9 @@
   .sm { height: 28px; padding: 0 12px; }
   .btn:disabled { cursor: default; }
 
-  .primary { background: var(--up-accent); color: var(--up-text-on-dark); }
+  .primary { background: var(--up-accent); color: var(--up-text-on-accent); }
   .primary:hover:not(:disabled) { background: var(--up-accent-hover); }
-  .primary:disabled { background: var(--up-text-inactive); }
+  .primary:disabled { background: var(--up-disabled); color: var(--up-text-on-disabled); }
 
   .secondary { background: var(--up-bg); color: var(--up-ink); box-shadow: inset 0 0 0 1px var(--up-border-control); }
   .secondary:hover:not(:disabled) { background: var(--up-bg-hover); }
