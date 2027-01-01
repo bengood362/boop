@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -25,9 +27,17 @@ const (
 	maxName      = 100
 	maxUserAgent = 500
 	defaultName  = "Web app"
-	defaultTTL   = 3600
-	maxPayload   = 3500
+	// pushTTL is how long the push service keeps a message for a phone that is
+	// off or offline, so an overnight alert still arrives in the morning.
+	pushTTL    = 24 * 60 * 60
+	maxPayload = 3500
+	retryDelay = 500 * time.Millisecond
 )
+
+// DefaultContact is the sender contact given to push services. It is a neutral
+// placeholder so that the server's private hostname is not disclosed. Apple
+// rejects an empty or localhost contact with 403 BadJwtToken.
+const DefaultContact = "https://example.com"
 
 var (
 	// ErrInvalid is returned when a browser subscription is malformed.
@@ -253,14 +263,43 @@ type Client struct {
 	subject string
 }
 
+// normalizeContact validates the VAPID contact and returns it in the form the
+// push library expects: an https URL, or a bare email address (the library adds
+// "mailto:" itself).
+func normalizeContact(contact string) (string, error) {
+	contact = strings.TrimSpace(contact)
+	if contact == "" {
+		return DefaultContact, nil
+	}
+	if strings.HasPrefix(contact, "https://") {
+		u, err := url.Parse(contact)
+		if err != nil || !publicHost(u.Hostname()) {
+			return "", errors.New("web push contact must be an https URL with a full domain name")
+		}
+		return contact, nil
+	}
+	email := strings.TrimPrefix(contact, "mailto:")
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !publicHost(email[strings.LastIndex(email, "@")+1:]) {
+		return "", errors.New("web push contact must be an https URL or an email address")
+	}
+	return email, nil
+}
+
+func publicHost(host string) bool {
+	return strings.Contains(host, ".") && !strings.HasSuffix(host, ".localhost")
+}
+
 // NewClient loads the durable VAPID identity and constructs a bounded sender.
-func NewClient(ctx context.Context, store *Store, subject string) (*Client, error) {
-	keys, err := store.LoadOrCreateVAPIDKeys(ctx)
+// An empty contact uses DefaultContact.
+func NewClient(ctx context.Context, store *Store, contact string) (*Client, error) {
+	subject, err := normalizeContact(contact)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(subject) == "" {
-		subject = "mailto:boop@localhost"
+	keys, err := store.LoadOrCreateVAPIDKeys(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return &Client{
 		client:  &http.Client{Timeout: 10 * time.Second},
@@ -272,12 +311,28 @@ func NewClient(ctx context.Context, store *Store, subject string) (*Client, erro
 // PublicKey is safe to expose to the browser when subscribing.
 func (c *Client) PublicKey() string { return c.keys.PublicKey }
 
-// Send encrypts and sends one notification.
+// Send encrypts and sends one notification, retrying once on a transient
+// failure. Both attempts share a Topic, so the push service replaces rather than
+// repeats a message it had already accepted.
 func (c *Client) Send(ctx context.Context, sub Subscription, n Notification) (string, error) {
 	body, err := marshalNotification(n)
 	if err != nil {
 		return "", err
 	}
+	id, retry, err := c.send(ctx, sub, n, body)
+	if err == nil || !retry {
+		return id, err
+	}
+	select {
+	case <-time.After(retryDelay):
+	case <-ctx.Done():
+		return "", err
+	}
+	id, _, err = c.send(ctx, sub, n, body)
+	return id, err
+}
+
+func (c *Client) send(ctx context.Context, sub Subscription, n Notification, body []byte) (id string, retry bool, err error) {
 	response, err := pushlib.SendNotificationWithContext(ctx, body, &pushlib.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys:     pushlib.Keys{Auth: sub.Auth, P256dh: sub.P256DH},
@@ -286,24 +341,44 @@ func (c *Client) Send(ctx context.Context, sub Subscription, n Notification) (st
 		Subscriber:      c.subject,
 		VAPIDPublicKey:  c.keys.PublicKey,
 		VAPIDPrivateKey: c.keys.PrivateKey,
-		TTL:             defaultTTL,
-		Urgency:         urgency(n.Level),
-		Topic:           topic(n.EventID),
+		TTL:             pushTTL,
+		// Projects already choose which levels notify, so anything that gets
+		// this far should be shown now, not when the phone next wakes.
+		Urgency: pushlib.UrgencyHigh,
+		Topic:   topic(n.EventID),
 	})
 	if err != nil {
-		return "", err
+		// url.Error carries the full endpoint, which is a private address for
+		// this phone. Keep it out of logs and delivery history.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return "", true, fmt.Errorf("push service unreachable: %w", ue.Err)
+		}
+		return "", false, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
-		return "", fmt.Errorf("%w: push service returned HTTP %d", ErrSubscriptionExpired, response.StatusCode)
+		return "", false, fmt.Errorf("%w: push service returned HTTP %d", ErrSubscriptionExpired, response.StatusCode)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("push service returned HTTP %d", response.StatusCode)
+		transient := response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
+		return "", transient, fmt.Errorf("push service returned HTTP %d%s", response.StatusCode, reason(response.Body))
 	}
 	if location, err := response.Location(); err == nil {
-		return location.String(), nil
+		return location.String(), false, nil
 	}
-	return fmt.Sprintf("HTTP %d", response.StatusCode), nil
+	return fmt.Sprintf("HTTP %d", response.StatusCode), false, nil
+}
+
+// reason extracts Apple's {"reason":"..."} code, when present.
+func reason(body io.Reader) string {
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&parsed) != nil || parsed.Reason == "" {
+		return ""
+	}
+	return ": " + parsed.Reason
 }
 
 func marshalNotification(n Notification) ([]byte, error) {
@@ -334,17 +409,6 @@ func marshalNotification(n Notification) ([]byte, error) {
 	}
 	n.Body = best
 	return json.Marshal(n)
-}
-
-func urgency(level string) pushlib.Urgency {
-	switch level {
-	case "critical", "error":
-		return pushlib.UrgencyHigh
-	case "warning":
-		return pushlib.UrgencyNormal
-	default:
-		return pushlib.UrgencyLow
-	}
 }
 
 func topic(eventID string) string {

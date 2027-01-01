@@ -229,6 +229,8 @@ export const api = {
   deleteDevice: (id: string) => request<void>('DELETE', `/api/v1/devices/${id}`),
 
   webPushConfig: () => request<WebPushConfig>('GET', '/api/v1/web-push/config'),
+  webPushSubscriptions: () => request<{ subscriptions: WebPushSubscription[] }>('GET', '/api/v1/web-push/subscriptions'),
+  removeWebPushSubscription: (id: string) => request<void>('DELETE', `/api/v1/web-push/subscriptions/${id}`),
   subscribeWebPush: (input: WebPushSubscriptionInput) => request<WebPushSubscription>('POST', '/api/v1/web-push/subscriptions', input),
   unsubscribeWebPush: (endpoint: string) => request<void>('DELETE', '/api/v1/web-push/subscriptions', { endpoint }),
 

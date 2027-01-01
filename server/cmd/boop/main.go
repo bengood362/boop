@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -66,15 +65,10 @@ func run() error {
 
 	devStore := devices.New(db)
 	webPushStore := webpush.NewStore(db)
-	webPushSubject := cfg.BaseURL
-	if !strings.HasPrefix(webPushSubject, "https://") {
-		webPushSubject = "mailto:boop@localhost"
-	}
-	webPushClient, err := webpush.NewClient(ctx, webPushStore, webPushSubject)
+	webPushClient, err := webpush.NewClient(ctx, webPushStore, cfg.WebPushContact)
 	if err != nil {
 		return fmt.Errorf("initialize Web Push: %w", err)
 	}
-	log.Info("web_push.configured", "subject", webPushSubject)
 	var sender delivery.Sender
 	var client *apns.Client
 	apnsErr := ""

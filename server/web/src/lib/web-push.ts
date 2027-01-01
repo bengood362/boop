@@ -48,8 +48,27 @@ export async function subscribeBrowser(publicKey: string): Promise<PushSubscript
 
   const registration = await navigator.serviceWorker.ready
   const current = await registration.pushManager.getSubscription()
-  if (current) return current
+  if (current) {
+    if (sameKey(current.options.applicationServerKey, decodeBase64URL(publicKey))) return current
+    // Made for an earlier Boop database; this server cannot push to it.
+    await current.unsubscribe()
+  }
   return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeBase64URL(publicKey) })
+}
+
+export function sameKey(a: ArrayBuffer | null, b: Uint8Array): boolean {
+  if (!a || a.byteLength !== b.byteLength) return false
+  const bytes = new Uint8Array(a)
+  return b.every((value, index) => value === bytes[index])
+}
+
+// The server's id for this browser's subscription. Comparing it with the
+// server's list shows when the subscription was removed there.
+const ID_KEY = 'boop.web-push.id'
+export const rememberedSubscription = {
+  get: () => localStorage.getItem(ID_KEY),
+  set: (id: string) => localStorage.setItem(ID_KEY, id),
+  clear: () => localStorage.removeItem(ID_KEY),
 }
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {

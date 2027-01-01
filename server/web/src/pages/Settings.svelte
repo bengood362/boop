@@ -198,7 +198,7 @@
           {#if status.admin_auth}<StatusDot tone="ok">Enabled</StatusDot>{:else}<StatusDot tone="warn">Off · set BOOP_ADMIN_USER and BOOP_ADMIN_PASSWORD</StatusDot>{/if}
         </div>
       </div>
-      {#if !status.apns.configured}
+      {#if !status.apns.configured && status.web_push.subscriptions === 0}
         <div style="margin-top: 16px">
           <Notice tone="warn">
             Pushes are stored but not sent. {status.apns.error ? status.apns.error + '.' : ''} Set the APNS_* environment variables and restart Boop.

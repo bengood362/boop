@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../api'
-  import { currentWebPushSubscription, subscribeBrowser, webPushEnvironment } from '../web-push'
+  import { currentWebPushSubscription, rememberedSubscription, subscribeBrowser, webPushEnvironment } from '../web-push'
   import Button from './Button.svelte'
   import Notice from './Notice.svelte'
   import StatusDot from './StatusDot.svelte'
@@ -25,11 +25,11 @@
       return
     }
     try {
-      const [config, subscription] = await Promise.all([api.webPushConfig(), currentWebPushSubscription()])
+      const [config, known, subscription] = await Promise.all([api.webPushConfig(), api.webPushSubscriptions(), currentWebPushSubscription()])
       publicKey = config.public_key
       if (!config.enabled || !config.public_key) {
         pushState = 'unsupported'
-      } else if (subscription) {
+      } else if (subscription && known.subscriptions.some((s) => s.id === rememberedSubscription.get())) {
         pushState = 'enabled'
       } else if (Notification.permission === 'denied') {
         pushState = 'denied'
@@ -53,11 +53,12 @@
       const subscription = await subscribeBrowser(publicKey)
       const json = subscription.toJSON()
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) throw new Error('The browser returned an incomplete push subscription.')
-      await api.subscribeWebPush({
+      const saved = await api.subscribeWebPush({
         endpoint: json.endpoint,
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
         name: environment.ios ? 'iPhone Home Screen' : environment.installed ? 'Installed web app' : 'Web browser',
       })
+      rememberedSubscription.set(saved.id)
       pushState = 'enabled'
       onchange?.()
     } catch (cause) {
@@ -77,6 +78,7 @@
         await api.unsubscribeWebPush(subscription.endpoint)
         await subscription.unsubscribe()
       }
+      rememberedSubscription.clear()
       pushState = 'available'
       onchange?.()
     } catch (cause) {
