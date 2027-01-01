@@ -352,8 +352,8 @@
   .linkish { background: none; border: none; cursor: pointer; font: var(--up-type-ui); color: var(--up-accent); padding: 0; }
   .linkish:hover { color: var(--up-accent-hover); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .action { display: inline-flex; align-items: center; gap: 6px; font: var(--up-type-ui); height: 34px; padding: 0 16px; border-radius: var(--up-radius-control); background: var(--up-accent); color: var(--up-text-on-dark); }
-  .action:hover { background: var(--up-accent-hover); color: var(--up-text-on-dark); }
+  .action { display: inline-flex; align-items: center; gap: 6px; font: var(--up-type-ui); height: 34px; padding: 0 16px; border-radius: var(--up-radius-control); background: var(--up-accent); color: var(--up-text-on-accent); }
+  .action:hover { background: var(--up-accent-hover); color: var(--up-text-on-accent); }
   .action .faint { color: inherit; opacity: 0.7; }
   .dls { display: flex; flex-direction: column; gap: 8px; }
   .dl { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 12px; align-items: center; font: var(--up-type-meta); }

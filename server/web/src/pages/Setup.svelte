@@ -190,7 +190,7 @@
   .steps .active button { color: var(--up-ink); box-shadow: inset 0 -2px 0 var(--up-accent); }
   .steps .done button { color: var(--up-text-secondary); }
   .num { width: 18px; height: 18px; border-radius: 50%; background: var(--up-bg-hover); box-shadow: var(--up-ring-inset); font: var(--up-type-caption); display: inline-flex; align-items: center; justify-content: center; }
-  .active .num { background: var(--up-accent); color: var(--up-text-on-dark); box-shadow: none; }
+  .active .num { background: var(--up-accent); color: var(--up-text-on-accent); box-shadow: none; }
   .done .num { background: var(--up-operational); }
   .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; }
   .facts > div { display: flex; flex-direction: column; gap: 3px; font: var(--up-type-meta); min-width: 0; }
