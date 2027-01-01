@@ -192,6 +192,12 @@
 
 <style>
   .toolbar { display: flex; gap: var(--up-space-2); align-items: center; flex-wrap: wrap; }
+  /* One line on wide screens: a long project name narrows its own picker instead of pushing Refresh down. */
+  @media (min-width: 720px) {
+    .toolbar { flex-wrap: nowrap; }
+    .toolbar > :global(*) { flex: none; }
+    .toolbar > :global(:nth-child(2)) { flex: 0 1 auto; min-width: 0; }
+  }
   .group {
     font: var(--up-type-caption);
     color: var(--up-text-faint);
