@@ -3,6 +3,7 @@
   import { router, link } from './lib/router.svelte'
   import Tabs from './lib/ui/Tabs.svelte'
   import StatusDot from './lib/ui/StatusDot.svelte'
+  import WebPushControl from './lib/ui/WebPushControl.svelte'
   import Inbox from './pages/Inbox.svelte'
   import EventDetail from './pages/EventDetail.svelte'
   import Group from './pages/Group.svelte'
@@ -86,6 +87,11 @@
       {/if}
     </div>
   </header>
+
+  <!-- Settings has its own full control. -->
+  {#if setupCompleted !== null && !needsLogin && route.name !== 'settings'}
+    <WebPushControl prompt onchange={boot} />
+  {/if}
 
   {#if needsLogin}
     <Login onsuccess={boot} />

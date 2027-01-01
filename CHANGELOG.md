@@ -5,7 +5,7 @@ All notable changes to Boop are recorded here. The format follows [Keep a Change
 ## [Unreleased]
 
 ### Added
-- **Web Push.** Install the web UI on an iPhone Home Screen (iOS 16.4+) or use a desktop browser to get notifications without an Apple Developer account. Alert text is end-to-end encrypted to the browser. Devices lists subscribed browsers and can remove them. Based on [chrisgreg/boop#2](https://github.com/chrisgreg/boop/pull/2), with these changes: a neutral sender contact (`BOOP_WEB_PUSH_CONTACT`) in place of the server's hostname, high urgency for every alert, 24-hour retention for offline phones, one retry, and no push addresses in logs.
+- **Web Push.** Install the web UI on an iPhone Home Screen (iOS 16.4+) or use a desktop browser to get notifications without an Apple Developer account. Alert text is end-to-end encrypted to the browser. Devices lists subscribed browsers and can remove them. Based on [chrisgreg/boop#2](https://github.com/chrisgreg/boop/pull/2), with these changes: a neutral sender contact (`BOOP_WEB_PUSH_CONTACT`) in place of the server's hostname, high urgency for every alert, 24-hour retention for offline phones, one retry, and no push addresses in logs. Phones show an **Enable notifications** banner until they are set up, including during the setup wizard.
 
 ### Security
 - **Loopback by default.** New `BOOP_HOST` (default `127.0.0.1`); `docker-compose.yml` and `make container-up` publish the port on `127.0.0.1` only. Compose files tag the image `boop:local` so the upstream image is never pulled in place of a local build.
