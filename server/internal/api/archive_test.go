@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -159,4 +161,35 @@ func TestArchiveRejectsBadRequests(t *testing.T) {
 		}
 	}
 	e.wantTitles("archived=true", "")
+}
+
+// The log is the only trace of why a dismissed event was never pushed.
+func TestArchiveLogsWhatItMoved(t *testing.T) {
+	e := newEnv(t)
+	_, key := e.createProject("Uini")
+	var id string
+	for range 3 {
+		id = e.post(key, map[string]string{"title": "disk", "fingerprint": "disk"})
+	}
+	// Two of them are still waiting to be pushed.
+	if _, err := e.server.DB.Exec(`UPDATE push_outbox SET ready = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.server.DB.Exec(`DELETE FROM push_outbox WHERE event_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	e.server.Log = slog.New(slog.NewTextHandler(&log, nil))
+	for _, c := range []struct{ verb, query, want string }{
+		{"archive", "grouped=true&archived=false", "msg=event.archived event_id=" + id + " grouped=true events=3 pushes_cancelled=2"},
+		{"archive", "grouped=true", "msg=event.archived event_id=" + id + " grouped=true events=0 pushes_cancelled=0"},
+		{"unarchive", "", "msg=event.unarchived event_id=" + id + " grouped=false events=1 pushes_cancelled=0"},
+		{"unarchive", "grouped=true", "msg=event.unarchived event_id=" + id + " grouped=true events=2 pushes_cancelled=0"},
+	} {
+		log.Reset()
+		e.move(id, c.verb, c.query, c.verb == "archive")
+		if !strings.Contains(log.String(), c.want) {
+			t.Errorf("%s?%s logged %q, want %q", c.verb, c.query, log.String(), c.want)
+		}
+	}
 }

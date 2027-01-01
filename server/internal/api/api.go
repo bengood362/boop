@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -124,7 +125,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Web != nil {
 		mux.Handle("/", s.Web)
 	}
-	return s.logging(mux)
+	return s.logging(s.refuseOtherSites(mux))
 }
 
 // ---- middleware ----
@@ -144,6 +145,29 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/health" {
 			s.Log.Debug("http.request", "method", r.Method, "path", r.URL.Path, "status", rw.status, "ms", time.Since(start).Milliseconds())
 		}
+	})
+}
+
+// refuseOtherSites stops other websites from making changes through the owner's
+// browser, which would send the login along. Requests with their own key pass: a
+// website cannot make the browser add one, and Sentry's browser SDKs report from
+// whatever site they run on.
+func (s *Server) refuseOtherSites(next http.Handler) http.Handler {
+	guard := http.NewCrossOriginProtection()
+	guard.AddInsecureBypassPattern("POST /api/{project_id}/envelope/{$}")
+	// Browsers on plain HTTP are checked against Host, which a proxy may change.
+	if u, err := url.Parse(s.Config.BaseURL); err == nil && u.Host != "" {
+		if err := guard.AddTrustedOrigin(u.Scheme + "://" + strings.ToLower(u.Host)); err != nil {
+			s.Log.Warn("http.base_url_not_trusted", "error", err.Error())
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth.Bearer(r) == "" && guard.Check(r) != nil {
+			s.Log.Warn("http.cross_origin_refused", "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+			writeError(w, http.StatusForbidden, "cross_origin", "this request came from another website; if it came from Boop itself, set BOOP_BASE_URL to the address you open it at")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -720,17 +744,17 @@ func (s *Server) unarchiveEvent(w http.ResponseWriter, r *http.Request) {
 	s.moveEvent(w, r, s.Events.Unarchive, "event.unarchived")
 }
 
-func (s *Server) moveEvent(w http.ResponseWriter, r *http.Request, move func(context.Context, string, events.Filter) (events.Event, error), logName string) {
+func (s *Server) moveEvent(w http.ResponseWriter, r *http.Request, move func(context.Context, string, events.Filter) (events.Event, events.Moved, error), logName string) {
 	row, ok := eventFilter(w, r)
 	if !ok {
 		return
 	}
-	e, err := move(r.Context(), r.PathValue("id"), row)
+	e, moved, err := move(r.Context(), r.PathValue("id"), row)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.Log.Info(logName, "event_id", e.ID, "grouped", row.Grouped)
+	s.Log.Info(logName, "event_id", e.ID, "grouped", row.Grouped, "events", moved.Events, "pushes_cancelled", moved.PushesCancelled)
 	writeJSON(w, http.StatusOK, e)
 }
 

@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +120,13 @@ func (r *rig) store(title string) string {
 		r.t.Fatal(err)
 	}
 	return e.ID
+}
+
+func (r *rig) dismiss(id string) {
+	r.t.Helper()
+	if _, _, err := events.New(r.db).Archive(context.Background(), id, events.Filter{}); err != nil {
+		r.t.Error(err)
+	}
 }
 
 func (r *rig) exec(q string, args ...any) {
@@ -255,9 +264,7 @@ func TestDismissedAlertIsNotPushed(t *testing.T) {
 	}
 	undecided := r.store("dismissed before silence rules ran")
 	for _, id := range []string{waiting, undecided} {
-		if _, err := events.New(r.db).Archive(ctx, id, events.Filter{}); err != nil {
-			t.Fatal(err)
-		}
+		r.dismiss(id)
 	}
 	r.d.Enqueue(ctx, undecided)
 	if r.queued() != 1 {
@@ -280,17 +287,41 @@ func TestAlertDismissedDuringAnAttemptIsNotRetried(t *testing.T) {
 	r.phones.set("a", down)
 	id := r.store("x")
 	r.d.Enqueue(ctx, id)
-	r.phones.during = func() {
-		if _, err := events.New(r.db).Archive(ctx, id, events.Filter{}); err != nil {
-			t.Error(err)
-		}
+	var log bytes.Buffer
+	r.d.log = slog.New(slog.NewTextHandler(&log, nil))
+	if err := r.d.attempt(ctx, id, 1); err != nil || !strings.Contains(log.String(), "push.retry_scheduled") {
+		t.Fatalf("a failed attempt must log its retry: %v %q", err, log.String())
 	}
-	if err := r.d.attempt(ctx, id, 1); err != nil {
+	log.Reset()
+	r.phones.during = func() { r.dismiss(id) }
+	if err := r.d.attempt(ctx, id, 2); err != nil {
 		t.Fatal(err)
 	}
 	if r.queued() != 0 {
 		t.Error("a dismissed alert must not go back in the queue")
 	}
+	if strings.Contains(log.String(), "push.retry_scheduled") {
+		t.Errorf("logged a retry that will not happen: %q", log.String())
+	}
+}
+
+// One phone has the alert and the other is waiting for a retry when it is dismissed.
+func TestDismissedAlertLeavesNothingInMemory(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "a", "b")
+	r.phones.set("b", down)
+	id := r.store("x")
+	r.d.Enqueue(ctx, id)
+	r.d.runDue(ctx)
+	if len(r.d.unrecorded) != 1 {
+		t.Fatalf("expected the worker to remember phone a, got %v", r.d.unrecorded)
+	}
+	r.dismiss(id)
+	r.d.runDue(ctx)
+	if len(r.d.unrecorded) != 0 {
+		t.Errorf("still remembers %v", r.d.unrecorded)
+	}
+	r.want("a:P · x")
 }
 
 // The worker has picked the alert but not read it yet when it is dismissed and
@@ -301,10 +332,8 @@ func TestAlertPutBackIsNotPushed(t *testing.T) {
 	id := r.store("x")
 	r.d.Enqueue(ctx, id)
 	ev := events.New(r.db)
-	if _, err := ev.Archive(ctx, id, events.Filter{}); err != nil {
-		t.Fatal(err)
-	}
-	if e, err := ev.Unarchive(ctx, id, events.Filter{}); err != nil || e.Archived {
+	r.dismiss(id)
+	if e, _, err := ev.Unarchive(ctx, id, events.Filter{}); err != nil || e.Archived {
 		t.Fatalf("archived=%v err=%v", e.Archived, err)
 	}
 	if err := r.d.attempt(ctx, id, 1); err != nil {

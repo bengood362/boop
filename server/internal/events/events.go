@@ -481,29 +481,35 @@ func (s *Store) ClearSilence(ctx context.Context, eventID string) error {
 	return err
 }
 
+// Moved counts what Archive or Unarchive changed.
+type Moved struct {
+	Events          int64
+	PushesCancelled int64
+}
+
 // Archive takes an event out of the inbox and stops any push still waiting for
 // it. The event stays stored.
 //
 // row is the filter of the listing the event was shown in. With row.Grouped the
 // event stands for its group, so every occurrence counted in that row goes too.
 // Occurrences newer than the event were not in the row and stay in the inbox.
-func (s *Store) Archive(ctx context.Context, id string, row Filter) (Event, error) {
+func (s *Store) Archive(ctx context.Context, id string, row Filter) (Event, Moved, error) {
 	return s.setArchived(ctx, id, row, true)
 }
 
 // Unarchive puts an event, or the group it stands for (see Archive), back in
 // the inbox without pushing it.
-func (s *Store) Unarchive(ctx context.Context, id string, row Filter) (Event, error) {
+func (s *Store) Unarchive(ctx context.Context, id string, row Filter) (Event, Moved, error) {
 	return s.setArchived(ctx, id, row, false)
 }
 
-func (s *Store) setArchived(ctx context.Context, id string, row Filter, archived bool) (Event, error) {
+func (s *Store) setArchived(ctx context.Context, id string, row Filter, archived bool) (_ Event, moved Moved, _ error) {
 	if err := row.normaliseTimes(); err != nil {
-		return Event{}, err
+		return Event{}, Moved{}, err
 	}
 	e, err := s.Get(ctx, id)
 	if err != nil {
-		return Event{}, err
+		return Event{}, Moved{}, err
 	}
 	target, args := "id = ?", []any{e.ID}
 	if row.Grouped && e.Fingerprint != "" {
@@ -514,23 +520,29 @@ func (s *Store) setArchived(ctx context.Context, id string, row Filter, archived
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Event{}, err
+		return Event{}, Moved{}, err
 	}
 	defer tx.Rollback()
 	var at any
+	from := "archived_at IS NOT NULL"
 	if archived {
-		at = ids.Now()
+		at, from = ids.Now(), "archived_at IS NULL"
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE events SET archived_at = ? WHERE `+target, append([]any{at}, args...)...); err != nil {
-		return Event{}, err
+	res, err := tx.ExecContext(ctx, `UPDATE events SET archived_at = ? WHERE `+from+` AND (`+target+`)`, append([]any{at}, args...)...)
+	if err != nil {
+		return Event{}, Moved{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM push_outbox WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = push_outbox.event_id AND e.archived_at IS NOT NULL)`); err != nil {
-		return Event{}, err
+	moved.Events, _ = res.RowsAffected()
+	res, err = tx.ExecContext(ctx, `DELETE FROM push_outbox WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = push_outbox.event_id AND e.archived_at IS NOT NULL)`)
+	if err != nil {
+		return Event{}, Moved{}, err
 	}
+	moved.PushesCancelled, _ = res.RowsAffected()
 	if err := tx.Commit(); err != nil {
-		return Event{}, err
+		return Event{}, Moved{}, err
 	}
-	return s.Get(context.WithoutCancel(ctx), id)
+	e, err = s.Get(context.WithoutCancel(ctx), id)
+	return e, moved, err
 }
 
 // CountSilenced returns how many stored events were silenced.

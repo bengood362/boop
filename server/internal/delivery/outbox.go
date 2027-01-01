@@ -94,6 +94,7 @@ func (d *Dispatcher) runDue(ctx context.Context) time.Duration {
 		err := d.db.QueryRowContext(ctx, `SELECT event_id, attempts, next_attempt_at FROM push_outbox
 			WHERE ready = 1 ORDER BY next_attempt_at, created_at LIMIT 1`).Scan(&id, &attempts, &next)
 		if errors.Is(err, sql.ErrNoRows) {
+			clear(d.unrecorded) // dismissed or deleted events leave the queue without an attempt
 			return maxIdle
 		}
 		if err != nil {
@@ -176,9 +177,14 @@ func (d *Dispatcher) attempt(ctx context.Context, id string, attempts int) error
 		return err
 	}
 	next := time.Now().Add(retryDelay(attempts))
-	d.log.Warn("push.retry_scheduled", "event_id", id, "attempts", attempts, "next_attempt_at", ids.Format(next))
-	_, err = d.db.ExecContext(ctx, `UPDATE push_outbox SET attempts = ?, next_attempt_at = ? WHERE event_id = ?`, attempts, ids.Format(next), id)
-	return err
+	res, err := d.db.ExecContext(ctx, `UPDATE push_outbox SET attempts = ?, next_attempt_at = ? WHERE event_id = ?`, attempts, ids.Format(next), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 { // none when the event was dismissed during the attempt
+		d.log.Warn("push.retry_scheduled", "event_id", id, "attempts", attempts, "next_attempt_at", ids.Format(next))
+	}
+	return nil
 }
 
 // finished returns the targets that already have this event.

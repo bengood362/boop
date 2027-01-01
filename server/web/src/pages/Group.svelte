@@ -13,6 +13,7 @@
 
   let { project, fingerprint }: { project: string; fingerprint: string } = $props()
   let head = $state<Event | null>(null)
+  let archived = $state(0)
   let events = $state<Event[]>([])
   let cursor = $state<string | undefined>()
   let loading = $state(true)
@@ -26,8 +27,10 @@
       if (reset) loading = true
       else loadingMore = true
       if (reset) {
-        const g = await api.events({ project, fingerprint, grouped: true, limit: 1 })
-        head = g.events[0] ?? null
+        const row = { project, fingerprint, grouped: true, limit: 1 }
+        const [all, dismissed] = await Promise.all([api.events(row), api.events({ ...row, archived: 'true' })])
+        head = all.events[0] ?? null
+        archived = dismissed.events[0]?.group?.count ?? 0
       }
       const page = await api.events({ project, fingerprint, before: reset ? undefined : cursor, limit: 50 })
       events = reset ? page.events : [...events, ...page.events]
@@ -64,7 +67,7 @@
           <LevelBadge level={head.level} />
           {#if head.source}<span class="faint">·</span><span class="muted">{head.source}</span>{/if}
         </div>
-        <h1>{head.title} <span class="count">{head.group?.count ?? events.length} occurrence{(head.group?.count ?? events.length) === 1 ? '' : 's'}</span></h1>
+        <h1>{head.title} <span class="count">{head.group?.count ?? events.length} occurrence{(head.group?.count ?? events.length) === 1 ? '' : 's'}{archived ? `, ${archived} archived` : ''}</span></h1>
         {#if head.group}<p class="secondary">{seenRange(head.group.first_seen, head.group.last_seen, now)}</p>{/if}
         <div class="facts">
           <div><span class="k">Fingerprint</span><span class="mono">{fingerprint}</span></div>

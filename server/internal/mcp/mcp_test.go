@@ -154,7 +154,7 @@ func TestListEventsFiltersAndGrouping(t *testing.T) {
 	if len(out.Events) != 2 || out.Events[0].Title != "KeyError" {
 		t.Errorf("page 2: %+v", out.Events)
 	}
-	if _, err := f.events.Archive(context.Background(), f.ids[3], events.Filter{}); err != nil {
+	if _, _, err := f.events.Archive(context.Background(), f.ids[3], events.Filter{}); err != nil {
 		t.Fatal(err)
 	}
 	f.call("list_events", nil, &out)
