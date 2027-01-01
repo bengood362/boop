@@ -261,7 +261,7 @@ Event fields on `POST /api/v1/events`: `title` (required), `body`, `level`, `sou
 
 Credentials: project keys (`boop_proj_...`) can only create events; device credentials (`boop_dev_...`) can only read events and manage their own device. Only SHA-256 hashes are stored.
 
-**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 7 days and renew while you use Boop, at most once a day. They are saved in SQLite (as hashes), so a restart keeps you signed in. Changing either value and recreating the container (`docker compose up -d`) signs everyone out, for example after losing a phone; `docker compose restart` does not reload `.env`. Boop refuses to start without them unless you set `BOOP_ALLOW_NO_AUTH=true`, which leaves everything open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights.
+**Admin auth.** Set `BOOP_ADMIN_USER` and `BOOP_ADMIN_PASSWORD` and the web UI shows a sign-in screen; admin endpoints then need the session cookie it sets (`POST /api/v1/auth/login`) or HTTP Basic credentials (`curl -u user:pass …`). Sessions last 7 days and renew while you use Boop, at most once a day. They are saved in SQLite (as hashes), so a restart keeps you signed in. Changing either value and recreating the container (`docker compose up -d`) signs everyone out, for example after losing a phone; `docker compose restart` does not reload `.env`. Boop refuses to start without them unless you set `BOOP_ALLOW_NO_AUTH=true`, which leaves everything open — only do that behind your own proxy, Tailscale, or VPN. Either way, project and device credentials are refused on admin endpoints, so a leaked client secret never grants admin rights. Changes requested by other websites through your browser are refused too (`403 cross_origin`); requests that carry a project, device or Sentry key are not affected.
 
 ## MCP (for AI agents)
 
@@ -283,7 +283,7 @@ Any client that supports Streamable HTTP with a custom header can connect the sa
 | --- | --- | --- |
 | `BOOP_HOST` | `127.0.0.1` | Interface to listen on. The Docker image sets `0.0.0.0` inside the container; the port mapping decides what the host exposes |
 | `BOOP_PORT` | `8080` | |
-| `BOOP_BASE_URL` | request origin | Public URL your phone can reach; used in the pairing QR |
+| `BOOP_BASE_URL` | request origin | Public URL your phone can reach; used in the pairing QR. Also set it if a plain-HTTP proxy changes the `Host` header, or the web UI is refused with `cross_origin` |
 | `BOOP_DATABASE_PATH` | `/data/boop.db` | WAL mode, migrations applied on start |
 | `BOOP_RETENTION_DAYS` | `90` | Days of history to keep; `0` = forever. When set it overrides the value saved in the web UI on every start; leave unset to manage it from Settings |
 | `BOOP_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
